@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { getCurrentUserId } from '@/lib/current-user';
 import { apiSlice } from '@/store/api/api-slice';
 import { Category, Database } from '@/types/database.types';
 
@@ -10,21 +11,37 @@ export const categoriesApi = apiSlice.injectEndpoints({
     getCategories: builder.query<Category[], { type?: 'expense' | 'income' | 'both' } | void>({
       queryFn: async (params) => {
         try {
-          let query = supabase
-            .from('categories')
-            .select('*')
-            .order('name', { ascending: true });
-
-          if (params?.type && params.type !== 'both') {
-            query = query.or(`type.eq.${params.type},type.eq.both,type.is.null`);
+          const userId = await getCurrentUserId();
+          if (!userId) {
+            return { data: [] };
           }
 
-          const { data, error } = await query;
+          // Explicitly scope to the signed-in user (plus legacy global rows so
+          // older databases keep working). The type filter is applied in JS so
+          // we never stack two PostgREST `or` parameters.
+          const { data, error } = await supabase
+            .from('categories')
+            .select('*')
+            .or(`user_id.eq.${userId},user_id.is.null`)
+            .order('name', { ascending: true });
 
           if (error) {
             return { error: { message: error.message } };
           }
-          return { data: (data ?? []) as Category[] };
+
+          const categories = (data ?? []) as Category[];
+          if (!params?.type || params.type === 'both') {
+            return { data: categories };
+          }
+
+          return {
+            data: categories.filter(
+              (category) =>
+                !category.type ||
+                category.type === 'both' ||
+                category.type === params.type
+            ),
+          };
         } catch (err: unknown) {
           const message = err instanceof Error ? err.message : 'Failed to fetch categories';
           return { error: { message } };
@@ -78,10 +95,16 @@ export const categoriesApi = apiSlice.injectEndpoints({
     updateCategory: builder.mutation<Category, UpdateCategoryInput>({
       queryFn: async ({ id, ...updates }) => {
         try {
+          const userId = await getCurrentUserId();
+          if (!userId) {
+            return { error: { message: 'User not authenticated' } };
+          }
+
           const { data, error } = await supabase
             .from('categories')
             .update(updates as Database['public']['Tables']['categories']['Update'])
             .eq('id', id)
+            .eq('user_id', userId)
             .select('*')
             .single();
 
@@ -106,7 +129,16 @@ export const categoriesApi = apiSlice.injectEndpoints({
     deleteCategory: builder.mutation<{ success: boolean; id: string }, string>({
       queryFn: async (id) => {
         try {
-          const { error } = await supabase.from('categories').delete().eq('id', id);
+          const userId = await getCurrentUserId();
+          if (!userId) {
+            return { error: { message: 'User not authenticated' } };
+          }
+
+          const { error } = await supabase
+            .from('categories')
+            .delete()
+            .eq('id', id)
+            .eq('user_id', userId);
           if (error) {
             return { error: { message: error.message } };
           }
@@ -131,6 +163,11 @@ export const categoriesApi = apiSlice.injectEndpoints({
     >({
       queryFn: async (params) => {
         try {
+          const userId = await getCurrentUserId();
+          if (!userId) {
+            return { data: [] };
+          }
+
           const now = new Date();
           const targetMonth = params?.month ?? now.getMonth() + 1;
           const targetYear = params?.year ?? now.getFullYear();

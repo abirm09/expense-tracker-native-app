@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase';
 import { fetchAllPages } from '@/lib/fetch-all';
+import { getCurrentUserId } from '@/lib/current-user';
 import { apiSlice } from '@/store/api/api-slice';
 import { AccountingSummary, Database, Expense, ExpenseWithCategory } from '@/types/database.types';
 
@@ -38,6 +39,11 @@ export const expensesApi = apiSlice.injectEndpoints({
     getExpenses: builder.query<ExpenseWithCategory[], ExpenseFilterParams | void>({
       queryFn: async (params) => {
         try {
+          const userId = await getCurrentUserId();
+          if (!userId) {
+            return { data: [] };
+          }
+
           const buildExpensesQuery = () => {
             let query = supabase
               .from('expenses')
@@ -90,6 +96,7 @@ export const expensesApi = apiSlice.injectEndpoints({
                   whatsapp
                 )
               `)
+              .eq('user_id', userId)
               .order('date', { ascending: false })
               .order('created_at', { ascending: false })
               .order('id');
@@ -117,6 +124,7 @@ export const expensesApi = apiSlice.injectEndpoints({
             let query = supabase
               .from('expenses')
               .select('*, categories (*)')
+              .eq('user_id', userId)
               .order('date', { ascending: false })
               .order('created_at', { ascending: false })
               .order('id');
@@ -170,6 +178,11 @@ export const expensesApi = apiSlice.injectEndpoints({
     getExpenseById: builder.query<ExpenseWithCategory, string>({
       queryFn: async (id) => {
         try {
+          const userId = await getCurrentUserId();
+          if (!userId) {
+            return { error: { message: 'User not authenticated' } };
+          }
+
           const { data, error } = await supabase
             .from('expenses')
             .select(`
@@ -222,6 +235,7 @@ export const expensesApi = apiSlice.injectEndpoints({
               )
             `)
             .eq('id', id)
+            .eq('user_id', userId)
             .single();
 
           if (error) {
@@ -229,6 +243,7 @@ export const expensesApi = apiSlice.injectEndpoints({
               .from('expenses')
               .select('*, categories (*)')
               .eq('id', id)
+              .eq('user_id', userId)
               .single();
             if (!fallbackRes.error && fallbackRes.data) {
               return { data: fallbackRes.data as unknown as ExpenseWithCategory };
@@ -281,6 +296,11 @@ export const expensesApi = apiSlice.injectEndpoints({
     updateExpense: builder.mutation<Expense, UpdateExpenseInput>({
       queryFn: async ({ id, ...updates }) => {
         try {
+          const userId = await getCurrentUserId();
+          if (!userId) {
+            return { error: { message: 'User not authenticated' } };
+          }
+
           const { data, error } = await supabase
             .from('expenses')
             .update({
@@ -288,6 +308,7 @@ export const expensesApi = apiSlice.injectEndpoints({
               updated_at: new Date().toISOString(),
             } as Database['public']['Tables']['expenses']['Update'])
             .eq('id', id)
+            .eq('user_id', userId)
             .select('*')
             .single();
 
@@ -313,10 +334,16 @@ export const expensesApi = apiSlice.injectEndpoints({
     deleteExpense: builder.mutation<{ success: boolean; id: string }, string>({
       queryFn: async (id) => {
         try {
+          const userId = await getCurrentUserId();
+          if (!userId) {
+            return { error: { message: 'User not authenticated' } };
+          }
+
           const { data: item } = await supabase
             .from('expenses')
             .select('id, transfer_group_id, account_id, to_account_id')
             .eq('id', id)
+            .eq('user_id', userId)
             .single();
 
           if (item?.transfer_group_id) {
@@ -324,7 +351,8 @@ export const expensesApi = apiSlice.injectEndpoints({
             const { error } = await supabase
               .from('expenses')
               .delete()
-              .eq('transfer_group_id', item.transfer_group_id);
+              .eq('transfer_group_id', item.transfer_group_id)
+              .eq('user_id', userId);
 
             if (error) {
               return { error: { message: error.message } };
@@ -344,7 +372,11 @@ export const expensesApi = apiSlice.injectEndpoints({
             return { data: { success: true, id } };
           }
 
-          const { error } = await supabase.from('expenses').delete().eq('id', id);
+          const { error } = await supabase
+            .from('expenses')
+            .delete()
+            .eq('id', id)
+            .eq('user_id', userId);
           if (error) {
             return { error: { message: error.message } };
           }
@@ -369,7 +401,22 @@ export const expensesApi = apiSlice.injectEndpoints({
       { startDate?: string; endDate?: string } | void
     >({
       queryFn: async (params) => {
+        const emptyStats: ExpenseStats = {
+          totalSpent: 0,
+          totalIncome: 0,
+          netSavings: 0,
+          savingsRate: 0,
+          transactionCount: 0,
+          categoryBreakdown: [],
+          incomeBreakdown: [],
+        };
+
         try {
+          const userId = await getCurrentUserId();
+          if (!userId) {
+            return { data: emptyStats };
+          }
+
           const buildStatsQuery = () => {
             let query = supabase
               .from('expenses')
@@ -389,6 +436,7 @@ export const expensesApi = apiSlice.injectEndpoints({
                   type
                 )
               `)
+              .eq('user_id', userId)
               .order('id');
 
             if (params?.startDate) {
@@ -538,7 +586,20 @@ export const expensesApi = apiSlice.injectEndpoints({
       { startDate?: string; endDate?: string } | void
     >({
       queryFn: async (params) => {
+        const emptySummary: AccountingSummary = {
+          total_debits: 0,
+          total_credits: 0,
+          net_balance: 0,
+          transaction_count: 0,
+          status: 'surplus',
+        };
+
         try {
+          const userId = await getCurrentUserId();
+          if (!userId) {
+            return { data: emptySummary };
+          }
+
           // Prefer the database-side aggregate; unlike a table select it is not
           // truncated by the API's default 1000-row response cap.
           const rpcRes = await supabase.rpc('get_accounting_summary' as any, {
@@ -560,6 +621,7 @@ export const expensesApi = apiSlice.injectEndpoints({
             let query = supabase
               .from('expenses')
               .select('amount, type, entry_type, title, date')
+              .eq('user_id', userId)
               .order('id');
 
             if (params?.startDate) {

@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { getCurrentUserId } from '@/lib/current-user';
 import { apiSlice } from '@/store/api/api-slice';
 import { Budget, Category, Database } from '@/types/database.types';
 
@@ -18,6 +19,11 @@ export const budgetsApi = apiSlice.injectEndpoints({
     getBudgets: builder.query<BudgetWithCategory[], { month: number; year: number }>({
       queryFn: async ({ month, year }) => {
         try {
+          const userId = await getCurrentUserId();
+          if (!userId) {
+            return { data: [] };
+          }
+
           const { data, error } = await supabase
             .from('budgets')
             .select(`
@@ -38,6 +44,7 @@ export const budgetsApi = apiSlice.injectEndpoints({
                 created_at
               )
             `)
+            .eq('user_id', userId)
             .eq('month', month)
             .eq('year', year);
 
@@ -62,8 +69,8 @@ export const budgetsApi = apiSlice.injectEndpoints({
     setBudget: builder.mutation<Budget, SetBudgetInput>({
       queryFn: async ({ categoryId, amount, month, year }) => {
         try {
-          const { data: { user } } = await supabase.auth.getUser();
-          if (!user) {
+          const userId = await getCurrentUserId();
+          if (!userId) {
             return { error: { message: 'User not authenticated' } };
           }
 
@@ -71,13 +78,13 @@ export const budgetsApi = apiSlice.injectEndpoints({
             .from('budgets')
             .upsert(
               {
-                user_id: user.id,
+                user_id: userId,
                 category_id: categoryId,
                 amount,
                 month,
                 year,
               } as Database['public']['Tables']['budgets']['Insert'],
-              { onConflict: 'user_id, category_id, month, year' }
+              { onConflict: 'user_id,category_id,month,year' }
             )
             .select('*')
             .single();

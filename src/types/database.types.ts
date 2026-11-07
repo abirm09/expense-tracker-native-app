@@ -93,6 +93,9 @@ export interface Database {
           account_number: string | null;
           opening_balance: number;
           current_balance: number;
+          currency: string;
+          institution_name: string | null;
+          icon: string | null;
           is_default: boolean;
           is_archived: boolean;
           notes: string | null;
@@ -108,6 +111,9 @@ export interface Database {
           account_number?: string | null;
           opening_balance?: number;
           current_balance?: number;
+          currency?: string;
+          institution_name?: string | null;
+          icon?: string | null;
           is_default?: boolean;
           is_archived?: boolean;
           notes?: string | null;
@@ -123,6 +129,9 @@ export interface Database {
           account_number?: string | null;
           opening_balance?: number;
           current_balance?: number;
+          currency?: string;
+          institution_name?: string | null;
+          icon?: string | null;
           is_default?: boolean;
           is_archived?: boolean;
           notes?: string | null;

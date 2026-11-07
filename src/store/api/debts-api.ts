@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase';
 import { fetchAllPages } from '@/lib/fetch-all';
+import { getCurrentUserId } from '@/lib/current-user';
 import { getLocalDateString } from '@/lib/date-utils';
 import { apiSlice } from './api-slice';
 import {
@@ -40,11 +41,9 @@ export const debtsApi = apiSlice.injectEndpoints({
     getContacts: builder.query<ContactWithLedger[], void>({
       queryFn: async () => {
         try {
-          const {
-            data: { user },
-          } = await supabase.auth.getUser();
+          const userId = await getCurrentUserId();
 
-          if (!user) {
+          if (!userId) {
             return { error: { status: 'CUSTOM_ERROR', error: 'User not authenticated' } };
           }
 
@@ -52,6 +51,7 @@ export const debtsApi = apiSlice.injectEndpoints({
           const { data: contactsData, error: contactsError } = await supabase
             .from('contacts')
             .select('*')
+            .eq('user_id', userId)
             .order('name', { ascending: true, nullsFirst: false });
 
           if (contactsError) {
@@ -67,7 +67,7 @@ export const debtsApi = apiSlice.injectEndpoints({
               .select('id, contact_id, debt_type, amount, date')
               .not('contact_id', 'is', null)
               .not('debt_type', 'is', null)
-              .eq('user_id', user.id)
+              .eq('user_id', userId)
               .order('id');
 
           const { data: debtExpenses, error: expensesError } = await fetchAllPages(
@@ -200,11 +200,9 @@ export const debtsApi = apiSlice.injectEndpoints({
     getContact: builder.query<ContactWithLedger, string>({
       queryFn: async (id) => {
         try {
-          const {
-            data: { user },
-          } = await supabase.auth.getUser();
+          const userId = await getCurrentUserId();
 
-          if (!user) {
+          if (!userId) {
             return { error: { status: 'CUSTOM_ERROR', error: 'User not authenticated' } };
           }
 
@@ -212,6 +210,7 @@ export const debtsApi = apiSlice.injectEndpoints({
             .from('contacts')
             .select('*')
             .eq('id', id)
+            .eq('user_id', userId)
             .single();
 
           if (contactErr) {
@@ -224,7 +223,7 @@ export const debtsApi = apiSlice.injectEndpoints({
               .from('expenses')
               .select('id, debt_type, amount, date')
               .eq('contact_id', id)
-              .eq('user_id', user.id)
+              .eq('user_id', userId)
               .order('id')
               .range(from, to)
           );
@@ -356,6 +355,7 @@ export const debtsApi = apiSlice.injectEndpoints({
             .from('contacts')
             .update(updatePayload)
             .eq('id', id)
+            .eq('user_id', user.id)
             .select()
             .single();
 
@@ -379,17 +379,27 @@ export const debtsApi = apiSlice.injectEndpoints({
     deleteContact: builder.mutation<{ success: boolean; id: string }, string>({
       queryFn: async (id) => {
         try {
+          const userId = await getCurrentUserId();
+          if (!userId) {
+            return { error: { status: 'CUSTOM_ERROR', error: 'User not authenticated' } };
+          }
+
           // Find accounts involved in this contact's transactions to trigger balance recalculation
           const { data: relatedExpenses } = await supabase
             .from('expenses')
             .select('account_id')
-            .eq('contact_id', id);
+            .eq('contact_id', id)
+            .eq('user_id', userId);
 
           const affectedAccountIds = Array.from(
             new Set((relatedExpenses || []).map((e) => e.account_id).filter(Boolean))
           ) as string[];
 
-          const { error } = await supabase.from('contacts').delete().eq('id', id);
+          const { error } = await supabase
+            .from('contacts')
+            .delete()
+            .eq('id', id)
+            .eq('user_id', userId);
 
           if (error) {
             return { error: { status: 'CUSTOM_ERROR', error: error.message } };
@@ -419,6 +429,11 @@ export const debtsApi = apiSlice.injectEndpoints({
     getDebtTransactions: builder.query<ExpenseWithCategory[], GetDebtTransactionsParams | void>({
       queryFn: async (params) => {
         try {
+          const userId = await getCurrentUserId();
+          if (!userId) {
+            return { data: [] };
+          }
+
           const buildDebtTxQuery = () => {
             let query = supabase
               .from('expenses')
@@ -430,6 +445,7 @@ export const debtsApi = apiSlice.injectEndpoints({
               contacts:contact_id (*)
             `
               )
+              .eq('user_id', userId)
               .not('debt_type', 'is', null)
               .order('date', { ascending: false })
               .order('created_at', { ascending: false })
@@ -466,6 +482,7 @@ export const debtsApi = apiSlice.injectEndpoints({
             let fallbackQuery = supabase
               .from('expenses')
               .select('*')
+              .eq('user_id', userId)
               .not('debt_type', 'is', null)
               .order('date', { ascending: false })
               .order('created_at', { ascending: false })
@@ -565,6 +582,7 @@ export const debtsApi = apiSlice.injectEndpoints({
             .from('contacts')
             .select('name, phone')
             .eq('id', contact_id)
+            .eq('user_id', user.id)
             .single();
 
           const contactIdentifier = contact?.name || contact?.phone || 'Contact';
@@ -643,14 +661,24 @@ export const debtsApi = apiSlice.injectEndpoints({
     deleteDebtTransaction: builder.mutation<{ success: boolean; id: string }, string>({
       queryFn: async (id) => {
         try {
+          const userId = await getCurrentUserId();
+          if (!userId) {
+            return { error: { status: 'CUSTOM_ERROR', error: 'User not authenticated' } };
+          }
+
           // Fetch account_id first to recalculate balance after delete
           const { data: exp } = await supabase
             .from('expenses')
             .select('account_id')
             .eq('id', id)
+            .eq('user_id', userId)
             .single();
 
-          const { error } = await supabase.from('expenses').delete().eq('id', id);
+          const { error } = await supabase
+            .from('expenses')
+            .delete()
+            .eq('id', id)
+            .eq('user_id', userId);
 
           if (error) {
             return { error: { status: 'CUSTOM_ERROR', error: error.message } };

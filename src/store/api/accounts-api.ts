@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase';
 import { fetchAllPages } from '@/lib/fetch-all';
+import { getCurrentUserId } from '@/lib/current-user';
 import { getLocalDateString } from '@/lib/date-utils';
 import { apiSlice } from './api-slice';
 import { Account, AdjustmentRequest, Database, ExpenseWithCategory, TransferRequest } from '@/types/database.types';
@@ -37,10 +38,19 @@ export const accountsApi = apiSlice.injectEndpoints({
     getAccounts: builder.query<Account[], void>({
       queryFn: async () => {
         try {
+          const userId = await getCurrentUserId();
+          if (!userId) {
+            return { data: [] };
+          }
+
+          // Do not filter on `is_archived` in PostgREST: older databases created
+          // before multi-user support may not have that column yet, which made
+          // every account query fail. Filtering client-side keeps the app
+          // working while the SQL repair migration adds the column.
           const { data, error } = await supabase
             .from('accounts')
             .select('*')
-            .eq('is_archived', false)
+            .eq('user_id', userId)
             .order('is_default', { ascending: false })
             .order('name', { ascending: true });
 
@@ -48,7 +58,8 @@ export const accountsApi = apiSlice.injectEndpoints({
             return { error: { status: 'CUSTOM_ERROR', error: error.message } };
           }
 
-          return { data: (data as Account[]) || [] };
+          const accounts = (data as Account[]) || [];
+          return { data: accounts.filter((account) => !account.is_archived) };
         } catch (err: unknown) {
           const message = err instanceof Error ? err.message : 'Failed to fetch accounts';
           return { error: { status: 'CUSTOM_ERROR', error: message } };
@@ -66,10 +77,16 @@ export const accountsApi = apiSlice.injectEndpoints({
     getAccount: builder.query<Account, string>({
       queryFn: async (id) => {
         try {
+          const userId = await getCurrentUserId();
+          if (!userId) {
+            return { error: { status: 'CUSTOM_ERROR', error: 'User not authenticated' } };
+          }
+
           const { data, error } = await supabase
             .from('accounts')
             .select('*')
             .eq('id', id)
+            .eq('user_id', userId)
             .single();
 
           if (error) {
@@ -171,6 +188,7 @@ export const accountsApi = apiSlice.injectEndpoints({
             .from('accounts')
             .update(updatePayload)
             .eq('id', id)
+            .eq('user_id', user.id)
             .select()
             .single();
 
@@ -199,7 +217,16 @@ export const accountsApi = apiSlice.injectEndpoints({
     deleteAccount: builder.mutation<{ success: boolean; id: string }, string>({
       queryFn: async (id) => {
         try {
-          const { error } = await supabase.from('accounts').delete().eq('id', id);
+          const userId = await getCurrentUserId();
+          if (!userId) {
+            return { error: { status: 'CUSTOM_ERROR', error: 'User not authenticated' } };
+          }
+
+          const { error } = await supabase
+            .from('accounts')
+            .delete()
+            .eq('id', id)
+            .eq('user_id', userId);
 
           if (error) {
             return { error: { status: 'CUSTOM_ERROR', error: error.message } };
@@ -268,8 +295,18 @@ export const accountsApi = apiSlice.injectEndpoints({
 
           // Fetch account names for descriptive titles
           const [fromAccRes, toAccRes] = await Promise.all([
-            supabase.from('accounts').select('name').eq('id', from_account_id).single(),
-            supabase.from('accounts').select('name').eq('id', to_account_id).single(),
+            supabase
+              .from('accounts')
+              .select('name')
+              .eq('id', from_account_id)
+              .eq('user_id', user.id)
+              .single(),
+            supabase
+              .from('accounts')
+              .select('name')
+              .eq('id', to_account_id)
+              .eq('user_id', user.id)
+              .single(),
           ]);
 
           const fromName = fromAccRes.data?.name || 'Account';
@@ -384,6 +421,11 @@ export const accountsApi = apiSlice.injectEndpoints({
     getCashbookEntries: builder.query<ExpenseWithCategory[], GetCashbookParams | void>({
       queryFn: async (params) => {
         try {
+          const userId = await getCurrentUserId();
+          if (!userId) {
+            return { data: [] };
+          }
+
           const applyEntryTypeFilter = (query: any): any => {
             if (params?.entry_type && params.entry_type !== 'all') {
               if (params.entry_type === 'credit') {
@@ -409,6 +451,7 @@ export const accountsApi = apiSlice.injectEndpoints({
                 to_accounts:to_account_id (*),
                 contacts:contact_id (*)
               `)
+              .eq('user_id', userId)
               .order('date', { ascending: false })
               .order('created_at', { ascending: false })
               .order('id');
@@ -430,6 +473,7 @@ export const accountsApi = apiSlice.injectEndpoints({
             let query = supabase
               .from('expenses')
               .select('*, categories (*)')
+              .eq('user_id', userId)
               .order('date', { ascending: false })
               .order('created_at', { ascending: false })
               .order('id');
