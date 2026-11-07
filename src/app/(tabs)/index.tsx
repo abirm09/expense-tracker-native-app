@@ -5,10 +5,8 @@ import {
   KeyRound,
   Lock,
   Plus,
-  ShoppingBag,
   Sliders,
   Tag,
-  TrendingUp,
   User,
   Users,
   Wallet,
@@ -43,39 +41,6 @@ import { formatBDT } from '@/lib/format-currency';
 import { useGetAccountsQuery } from '@/store/api/accounts-api';
 import { useGetDebtSummaryQuery } from '@/store/api/debts-api';
 import { useGetExpensesQuery, useGetExpenseStatsQuery } from '@/store/api/expenses-api';
-
-const SAMPLE_TRANSACTIONS = [
-  {
-    id: 'sample-1',
-    title: 'Salary Deposit',
-    category: 'Salary',
-    amount: 3500.0,
-    type: 'income',
-    date: 'Today',
-    icon: TrendingUp,
-    color: '#10b981',
-  },
-  {
-    id: 'sample-2',
-    title: 'Whole Foods Market',
-    category: 'Groceries',
-    amount: 84.5,
-    type: 'expense',
-    date: 'Yesterday',
-    icon: ShoppingBag,
-    color: '#f59e0b',
-  },
-  {
-    id: 'sample-3',
-    title: 'Electricity & Gas',
-    category: 'Housing & Utilities',
-    amount: 120.0,
-    type: 'expense',
-    date: 'Oct 12',
-    icon: Tag,
-    color: '#6366f1',
-  },
-];
 
 export default function OverviewScreen() {
   const { user, profile, hasPin, lockApp } = useAuth();
@@ -114,9 +79,6 @@ export default function OverviewScreen() {
   }, [accounts]);
 
   const hasRealActivity = transactions.length > 0;
-  // Accounts alone are real data even before the first transaction (e.g. a user
-  // who set an opening balance). Never show sample money when real accounts exist.
-  const hasRealData = accounts.length > 0 || hasRealActivity;
   const totalSpent = stats?.totalSpent ?? 0;
   const totalIncome = stats?.totalIncome ?? 0;
   // If accounts exist, use total liquid accounts balance so internal transfers never cut off net balance
@@ -217,12 +179,10 @@ export default function OverviewScreen() {
         <Card className="bg-primary text-primary-foreground border-none shadow-md">
           <CardHeader>
             <CardDescription className="text-primary-foreground/70 text-xs">
-              {hasRealData ? 'Total Net Balance' : 'Sample Balance'}
+              Total Net Balance
             </CardDescription>
             <CardTitle className="text-3xl text-primary-foreground font-bold">
-              {hasRealData
-                ? formatBDT(netBalance)
-                : '৳3,295.50'}
+              {formatBDT(netBalance)}
             </CardTitle>
           </CardHeader>
           <CardContent className="flex-row items-center justify-between pt-2">
@@ -233,7 +193,7 @@ export default function OverviewScreen() {
               <View>
                 <Text className="text-xs text-primary-foreground/70">Total Income</Text>
                 <Text className="text-sm font-semibold text-primary-foreground">
-                  {hasRealData ? formatBDT(totalIncome, { showSign: true }) : '+৳3,500.00'}
+                  {formatBDT(totalIncome, { showSign: true })}
                 </Text>
               </View>
             </View>
@@ -245,7 +205,7 @@ export default function OverviewScreen() {
               <View>
                 <Text className="text-xs text-primary-foreground/70">Total Expenses</Text>
                 <Text className="text-sm font-semibold text-primary-foreground">
-                  {hasRealData ? `-${formatBDT(totalSpent)}` : '-৳204.50'}
+                  {totalSpent > 0 ? `-${formatBDT(totalSpent)}` : formatBDT(0)}
                 </Text>
               </View>
             </View>
@@ -402,11 +362,6 @@ export default function OverviewScreen() {
           <View className="flex-row items-center justify-between">
             <View className="flex-row items-center gap-2">
               <Text variant="large" className="font-bold">Recent Activity</Text>
-              {!hasRealData && !isLoadingTransactions && (
-                <Badge variant="secondary" className="px-1.5 py-0">
-                  <Text className="text-[10px]">Sample</Text>
-                </Badge>
-              )}
             </View>
             {hasRealActivity && (
               <Badge variant="outline" className="px-2 py-0.5">
@@ -498,34 +453,6 @@ export default function OverviewScreen() {
                 </Card>
               );
             })
-          ) : !hasRealData ? (
-            SAMPLE_TRANSACTIONS.map((item) => (
-              <Card key={item.id} className="py-3.5">
-                <CardContent className="flex-row items-center justify-between">
-                  <View className="flex-row items-center gap-3 flex-1 pr-3">
-                    <View
-                      className="h-10 w-10 rounded-xl items-center justify-center"
-                      style={{ backgroundColor: `${item.color}20` }}>
-                      <Icon as={item.icon} size={18} color={item.color} />
-                    </View>
-                    <View className="flex-1">
-                      <Text className="font-medium text-foreground">{item.title}</Text>
-                      <Text variant="muted" className="text-xs">
-                        {item.date} • {item.category}
-                      </Text>
-                    </View>
-                  </View>
-
-                  <Text
-                    className="font-bold text-sm"
-                    style={{
-                      color: item.type === 'income' ? '#10b981' : '#ef4444',
-                    }}>
-                    {item.type === 'income' ? `+${formatBDT(item.amount)}` : `-${formatBDT(item.amount)}`}
-                  </Text>
-                </CardContent>
-              </Card>
-            ))
           ) : (
             <View className="py-10 px-6 items-center justify-center bg-card rounded-2xl border border-dashed border-border gap-2">
               <Icon as={Tag} size={24} className="text-muted-foreground" />
