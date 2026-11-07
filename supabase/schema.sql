@@ -290,6 +290,31 @@ create table if not exists public.accounts (
   updated_at timestamptz not null default now()
 );
 
+-- `create table if not exists` never adds columns to a table that was created
+-- by an older version of this schema. Keep every column the app relies on
+-- present so account queries and the signup seed trigger cannot fail.
+alter table public.accounts add column if not exists currency text not null default 'BDT';
+alter table public.accounts alter column currency set default 'BDT';
+alter table public.accounts add column if not exists institution_name text;
+alter table public.accounts add column if not exists icon text default 'wallet';
+alter table public.accounts add column if not exists is_archived boolean not null default false;
+
+-- Accept both the current app values and legacy values so the repair is safe
+-- on databases created by older migrations.
+alter table public.accounts drop constraint if exists accounts_type_check;
+alter table public.accounts add constraint accounts_type_check check (
+  type in (
+    'cash',
+    'bank',
+    'mobile_wallet',
+    'other',
+    'mobile_banking',
+    'credit_card',
+    'savings',
+    'investment'
+  )
+);
+
 create index if not exists idx_accounts_user_id on public.accounts(user_id);
 
 alter table public.accounts enable row level security;
@@ -989,23 +1014,20 @@ end $$;
 grant usage on schema public to anon, authenticated, service_role;
 grant usage on schema extensions to anon, authenticated, service_role;
 
+-- Personal data is for signed-in users only. All tables deny anonymous access;
+-- RLS additionally scopes every row to auth.uid().
 grant all privileges on table public.profiles to authenticated, service_role;
-grant select on table public.profiles to anon;
-
 grant all privileges on table public.categories to authenticated, service_role;
-grant select on table public.categories to anon;
-
 grant all privileges on table public.accounts to authenticated, service_role;
-grant select on table public.accounts to anon;
-
 grant all privileges on table public.expenses to authenticated, service_role;
-grant select on table public.expenses to anon;
-
 grant all privileges on table public.budgets to authenticated, service_role;
-grant select on table public.budgets to anon;
 
-grant all on all sequences in schema public to anon, authenticated, service_role;
-grant all on all routines in schema public to anon, authenticated, service_role;
+grant all on all sequences in schema public to authenticated, service_role;
+
+-- Functions default to EXECUTE for PUBLIC (which includes anon). Revoke the
+-- default, then grant only the routines signed-in users actually call.
+revoke execute on all functions in schema public from public;
+revoke execute on all functions in schema public from anon;
 
 grant execute on function public.ensure_user_profile() to authenticated, service_role;
 grant execute on function public.set_user_pin(text) to authenticated, service_role;
@@ -1019,7 +1041,7 @@ grant execute on function public.get_accounting_summary(date, date) to authentic
 grant execute on function public.get_category_monthly_usage(integer, integer) to authenticated, service_role;
 -- Destructive: wipes EVERY user's ledger. Service role only.
 grant execute on function public.reset_all_transactions() to service_role;
-revoke execute on function public.reset_all_transactions() from anon, authenticated;
+revoke execute on function public.reset_all_transactions() from public, anon, authenticated;
 grant execute on function public.reset_user_transactions() to authenticated, service_role;
 
 -- ------------------------------------------------------------------------------
@@ -1194,5 +1216,24 @@ end;
 $$;
 
 grant all privileges on table public.contacts to authenticated, service_role;
-grant select on table public.contacts to anon;
 grant execute on function public.record_debt_transaction(uuid, uuid, numeric, text, text, text, date, date) to authenticated, service_role;
+
+-- Functions created after the grants section received the default EXECUTE for
+-- PUBLIC again. Lock everything down one final time.
+revoke execute on all functions in schema public from public;
+revoke execute on all functions in schema public from anon;
+
+grant execute on function public.ensure_user_profile() to authenticated, service_role;
+grant execute on function public.set_user_pin(text) to authenticated, service_role;
+grant execute on function public.verify_user_pin(text) to authenticated, service_role;
+grant execute on function public.disable_user_pin(text) to authenticated, service_role;
+grant execute on function public.seed_default_accounts_for_user(uuid) to authenticated, service_role;
+grant execute on function public.transfer_between_accounts(uuid, uuid, numeric, text, date) to authenticated, service_role;
+grant execute on function public.adjust_account_balance(uuid, numeric, text, text, text, date) to authenticated, service_role;
+grant execute on function public.recalculate_account_balance(uuid) to authenticated, service_role;
+grant execute on function public.get_accounting_summary(date, date) to authenticated, service_role;
+grant execute on function public.get_category_monthly_usage(integer, integer) to authenticated, service_role;
+grant execute on function public.reset_user_transactions() to authenticated, service_role;
+grant execute on function public.record_debt_transaction(uuid, uuid, numeric, text, text, text, date, date) to authenticated, service_role;
+revoke execute on function public.reset_all_transactions() from public, anon, authenticated;
+grant execute on function public.reset_all_transactions() to service_role;

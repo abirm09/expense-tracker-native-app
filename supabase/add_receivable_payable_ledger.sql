@@ -172,5 +172,6 @@ $$;
 
 -- 4. Permissions & Grants
 grant all privileges on table public.contacts to authenticated, service_role;
-grant select on table public.contacts to anon;
+revoke all on table public.contacts from anon;
 grant execute on function public.record_debt_transaction(uuid, uuid, numeric, text, text, text, date, date) to authenticated, service_role;
+revoke execute on function public.record_debt_transaction(uuid, uuid, numeric, text, text, text, date, date) from public, anon;

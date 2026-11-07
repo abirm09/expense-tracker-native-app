@@ -11,6 +11,11 @@ Run these files in the Supabase SQL Editor in order:
 1. `supabase/schema.sql` — base tables, RLS and RPCs.
 2. `supabase/multiuser_migration.sql` — per-user defaults, tighter RLS and
    multi-account safety (recommended for every existing project).
+3. `supabase/fix_multiuser_queries.sql` — **run this on an existing project**
+   if accounts/categories/transactions are empty or signup fails with
+   `Database error saving new user`. It repairs the legacy `accounts` table,
+   backfills per-user defaults and re-links old global categories. It is
+   idempotent, so it is safe to run more than once.
 
 The app's login screen supports **Sign In**, **Create Account**, and **Forgot password**. Each new account is seeded with its own default accounts and categories by the database trigger.
 
