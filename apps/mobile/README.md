@@ -32,24 +32,57 @@ Run these files in the Supabase SQL Editor in order:
    on conflict do nothing;
    ```
 
-## AI settings (owner only)
+7. `supabase/ai_user_keys_and_tools.sql` — each user's own AI keys, the
+   assistant's tools, MCP access tokens and approvals. Run it after
+   `ai_settings.sql`. Idempotent.
 
-The owner sees **AI Settings** in the sidebar and on Profile. There you add one
-API key per provider (Anthropic, OpenAI, Gemini), test it, turn providers and
-models on or off, edit prices and pick the app default model.
+Then deploy the Edge Functions from `apps/mobile`:
+
+```sh
+supabase functions deploy ai-settings ai-chat --project-ref <your-project-ref>
+supabase functions deploy mcp --no-verify-jwt --project-ref <your-project-ref>
+```
+
+`mcp` needs `--no-verify-jwt` because MCP apps send the user's access token, not
+a Supabase login. The function checks that token itself.
+
+## AI assistant
+
+**Your own key.** Everyone adds a key for Anthropic, OpenAI or Gemini under
+**AI Settings**, tests it and picks a model. The provider bills that person
+directly, so set a spending limit there.
 
 - Keys are write-only: they are stored in Supabase Vault and the app only ever
-  sees `configured` and the last four characters.
-- The connection test runs in the `ai-settings` Edge Function, which is the
-  only place a decrypted key is used. Deploy it once:
+  sees the last four characters. Only the Edge Functions use the decrypted key.
+- Whoever operates the Supabase project can technically read stored keys. Say
+  so to your users, or have them host their own copy.
 
-  ```sh
-  supabase functions deploy ai-settings --project-ref <your-project-ref>
-  ```
+**Shared key (owner, optional).** The owner also manages the model catalog and
+can add shared keys on the same screen. Sharing is off by default. When it is
+on, people without a key use the owner's, up to a daily number of messages each.
+A user's own key is never replaced by the shared one when it fails.
 
-- Future AI features (the assistant and MCP tools) call
-  `supabase/functions/_shared/ai/runtime.ts`, which picks the default model and
-  records tokens and cost per user in `ai_usage_events`.
+**Chat.** The assistant answers from the user's real entries and prepares new
+ones as drafts. Nothing is saved until the user presses Save.
+
+## Connect Claude or another MCP app
+
+1. In the app, open **AI Assistant → AI Tools & MCP** and create an access token.
+2. Add a remote MCP server with the URL
+   `https://<your-project-ref>.supabase.co/functions/v1/mcp` and the header
+   `Authorization: Bearer <token>`. For Claude Code:
+
+   ```sh
+   claude mcp add --transport http expense-tracker <url> --header "Authorization: Bearer <token>"
+   ```
+
+Entries from MCP apps wait for approval on that screen. Users can turn approval
+off; a daily limit then applies. They also choose which tools apps may use, and
+can remove a token at any time. Tokens last 90 days and only their hash is stored.
+
+ChatGPT is not supported yet: its connectors need OAuth.
+
+## Accounts
 
 The app's login screen supports **Sign In**, **Create Account**, and **Forgot password**. Each new account is seeded with its own default accounts and categories by the database trigger.
 
