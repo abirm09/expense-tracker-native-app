@@ -3,7 +3,7 @@ import { ChevronRight, Sparkles } from 'lucide-react-native';
 import * as React from 'react';
 import { Pressable, View } from 'react-native';
 
-import { TransactionDraftCard } from '@/components/ai-chat/transaction-draft-card';
+import { AiActionCard } from '@/components/ai-chat/ai-action-card';
 import { Icon } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
 import type { ChatMessage } from '@/store/slices/ai-assistant-slice';
@@ -27,12 +27,7 @@ export function AssistantAvatar({ size = 28 }: { size?: number }) {
   );
 }
 
-interface MessageBubbleProps {
-  message: ChatMessage;
-  onDiscardDraft: (messageId: string) => void;
-}
-
-export const MessageBubble = React.memo(function MessageBubble({ message, onDiscardDraft }: MessageBubbleProps) {
+export const MessageBubble = React.memo(function MessageBubble({ message }: { message: ChatMessage }) {
   const isUser = message.role === 'user';
   const time = formatTime(message.createdAt);
 
@@ -53,15 +48,18 @@ export const MessageBubble = React.memo(function MessageBubble({ message, onDisc
     <View className="flex-row items-start gap-2 mb-3 pr-6">
       <AssistantAvatar />
       <View className="flex-1">
-        <View className="self-start max-w-full rounded-2xl rounded-tl-md px-3.5 py-2.5 bg-muted border border-border/60">
+        <View
+          className={`self-start max-w-full rounded-2xl rounded-tl-md px-3.5 py-2.5 border ${
+            message.failed ? 'bg-amber-500/10 border-amber-500/30' : 'bg-muted border-border/60'
+          }`}>
           <Text className="text-sm text-foreground" selectable>
             {message.text}
           </Text>
         </View>
 
-        {message.draft && (
-          <TransactionDraftCard draft={message.draft} onDiscard={() => onDiscardDraft(message.id)} />
-        )}
+        {message.actions?.map((action) => (
+          <AiActionCard key={action.id} action={action} />
+        ))}
 
         {message.links?.map((link) => (
           <Pressable

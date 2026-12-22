@@ -5,9 +5,13 @@ import { Pressable, View } from 'react-native';
 import { AssistantAvatar } from '@/components/ai-chat/message-bubble';
 import { Icon } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
-import { CHAT_SUGGESTIONS } from '@/lib/ai-chat-preview';
 
-const SUGGESTION_ICONS = [ArrowUpRight, ArrowDownLeft, ShoppingCart, BarChart3];
+const SUGGESTIONS = [
+  { text: 'Spent 250 on lunch from bKash', icon: ArrowUpRight },
+  { text: 'Got 50k salary in my bank account', icon: ArrowDownLeft },
+  { text: 'Paid 1,200 for groceries yesterday', icon: ShoppingCart },
+  { text: 'How much did I spend this month?', icon: BarChart3 },
+];
 
 interface ChatEmptyStateProps {
   name: string;
@@ -27,15 +31,15 @@ export function ChatEmptyState({ name, onPick }: ChatEmptyStateProps) {
       </Text>
 
       <View className="w-full max-w-md mt-6 gap-2">
-        {CHAT_SUGGESTIONS.map((suggestion, index) => (
+        {SUGGESTIONS.map(({ text, icon }) => (
           <Pressable
-            key={suggestion}
-            onPress={() => onPick(suggestion)}
+            key={text}
+            onPress={() => onPick(text)}
             accessibilityRole="button"
             accessibilityHint="Sends this example message"
             className="flex-row items-center gap-3 px-4 py-3 rounded-2xl border border-border bg-card active:bg-muted">
-            <Icon as={SUGGESTION_ICONS[index] ?? ArrowUpRight} size={16} className="text-muted-foreground" />
-            <Text className="text-sm text-foreground flex-1">{suggestion}</Text>
+            <Icon as={icon} size={16} className="text-muted-foreground" />
+            <Text className="text-sm text-foreground flex-1">{text}</Text>
           </Pressable>
         ))}
       </View>

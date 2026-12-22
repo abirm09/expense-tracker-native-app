@@ -1,32 +1,20 @@
 import { createSlice, PayloadAction } from '@reduxjs/toolkit';
 
+import type { AiAction } from '@/types/ai';
+
 /**
- * AI assistant UI state: chat conversations and the MCP tool preferences.
- *
- * Preview phase: everything lives in memory on this device and is cleared on
- * sign-out. Nothing is sent to a server yet; the backend will replace the
- * local preview replies (see lib/ai-chat-preview.ts).
+ * Chats with the AI assistant. They live in memory on this device and are
+ * cleared on sign-out. Entries the assistant proposes are also kept in the
+ * database (public.ai_actions), so unsaved ones stay available for approval on
+ * the AI Tools & MCP screen.
  */
 
 export type ChatRole = 'user' | 'assistant';
 
-export type DraftStatus = 'pending' | 'saved' | 'discarded';
-
-/** A transaction the assistant proposes. The user always confirms before it is saved. */
-export interface TransactionDraft {
-  kind: 'expense' | 'income';
-  amount: number;
-  title: string;
-  categoryName: string | null;
-  accountName: string | null;
-  date: string;
-  status: DraftStatus;
-}
-
 /** In-app shortcut shown under an assistant message. */
 export interface ChatLink {
   label: string;
-  href: '/reports' | '/debts' | '/accounts' | '/expenses' | '/income' | '/mcp-tools';
+  href: '/ai-settings';
 }
 
 export interface ChatMessage {
@@ -34,8 +22,11 @@ export interface ChatMessage {
   role: ChatRole;
   text: string;
   createdAt: string;
-  draft?: TransactionDraft;
+  /** Entries the assistant proposed with this message. */
+  actions?: AiAction[];
   links?: ChatLink[];
+  /** An error notice. Shown in the chat but never sent to the model. */
+  failed?: boolean;
 }
 
 export interface Conversation {
@@ -46,56 +37,17 @@ export interface Conversation {
   messages: ChatMessage[];
 }
 
-export const MCP_TOOL_IDS = [
-  'list_accounts',
-  'list_categories',
-  'get_summary',
-  'search_transactions',
-  'add_expense',
-  'add_income',
-  'transfer_money',
-  'record_lend_borrow',
-] as const;
-export type McpToolId = (typeof MCP_TOOL_IDS)[number];
-
-export type AiDailyLimit = 'none' | 5000 | 20000 | 50000;
-
-export interface McpPreferences {
-  tools: Record<McpToolId, boolean>;
-  /** The AI must show a summary and wait for "Save" before writing anything. */
-  requireConfirmation: boolean;
-  /** Most money the AI may record per day without opening the app. */
-  dailyLimit: AiDailyLimit;
-}
-
 interface AiAssistantState {
   conversations: Conversation[];
   activeConversationId: string | null;
   /** Conversation currently waiting for an assistant reply. */
   replyingConversationId: string | null;
-  mcp: McpPreferences;
 }
-
-const defaultMcp: McpPreferences = {
-  tools: {
-    list_accounts: true,
-    list_categories: true,
-    get_summary: true,
-    search_transactions: true,
-    add_expense: true,
-    add_income: true,
-    transfer_money: false,
-    record_lend_borrow: false,
-  },
-  requireConfirmation: true,
-  dailyLimit: 20000,
-};
 
 const initialState: AiAssistantState = {
   conversations: [],
   activeConversationId: null,
   replyingConversationId: null,
-  mcp: defaultMcp,
 };
 
 const MAX_CONVERSATIONS = 30;
@@ -161,16 +113,14 @@ export const aiAssistantSlice = createSlice({
         state.replyingConversationId = null;
       }
     },
-    setDraftStatus: (
-      state,
-      action: PayloadAction<{ conversationId: string; messageId: string; status: DraftStatus }>
-    ) => {
-      const { conversationId, messageId, status } = action.payload;
-      const message = state.conversations
-        .find((c) => c.id === conversationId)
-        ?.messages.find((m) => m.id === messageId);
-      if (message?.draft) {
-        message.draft.status = status;
+    /** Refreshes an entry's status wherever it is shown. */
+    updateChatAction: (state, action: PayloadAction<AiAction>) => {
+      for (const conversation of state.conversations) {
+        for (const message of conversation.messages) {
+          message.actions = message.actions?.map((item) =>
+            item.id === action.payload.id ? action.payload : item
+          );
+        }
       }
     },
     deleteConversation: (state, action: PayloadAction<string>) => {
@@ -183,18 +133,6 @@ export const aiAssistantSlice = createSlice({
       state.activeConversationId = null;
       state.replyingConversationId = null;
     },
-    setMcpTool: (state, action: PayloadAction<{ id: McpToolId; enabled: boolean }>) => {
-      state.mcp.tools[action.payload.id] = action.payload.enabled;
-    },
-    setMcpRequireConfirmation: (state, action: PayloadAction<boolean>) => {
-      state.mcp.requireConfirmation = action.payload;
-    },
-    setMcpDailyLimit: (state, action: PayloadAction<AiDailyLimit>) => {
-      state.mcp.dailyLimit = action.payload;
-    },
-    resetMcpPreferences: (state) => {
-      state.mcp = defaultMcp;
-    },
     /** Sign-out: chats can contain financial details, so nothing is kept. */
     resetAiAssistant: () => initialState,
   },
@@ -205,13 +143,9 @@ export const {
   openConversation,
   sendUserMessage,
   receiveAssistantMessage,
-  setDraftStatus,
+  updateChatAction,
   deleteConversation,
   clearConversations,
-  setMcpTool,
-  setMcpRequireConfirmation,
-  setMcpDailyLimit,
-  resetMcpPreferences,
   resetAiAssistant,
 } = aiAssistantSlice.actions;
 

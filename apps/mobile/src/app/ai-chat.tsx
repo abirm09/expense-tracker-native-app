@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { ArrowLeft, History, Info, SquarePen, Wrench } from 'lucide-react-native';
+import { ArrowLeft, ChevronRight, History, KeyRound, SquarePen, Wrench } from 'lucide-react-native';
 import * as React from 'react';
 import {
   FlatList,
@@ -20,10 +20,11 @@ import { TypingIndicator } from '@/components/ai-chat/typing-indicator';
 import { Icon } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
 import { useAuth } from '@/context/auth-context';
-import { buildPreviewReply } from '@/lib/ai-chat-preview';
+import { getErrorMessage } from '@/lib/errors';
+import { formatBDT } from '@/lib/format-currency';
 import { useAppDispatch, useAppSelector } from '@/store';
-import { useGetAccountsQuery } from '@/store/api/accounts-api';
-import { useGetCategoriesQuery } from '@/store/api/categories-api';
+import { useSendAiChatMutation } from '@/store/api/ai-assistant-api';
+import { useGetAiUserSettingsQuery } from '@/store/api/ai-settings-api';
 import {
   ChatMessage,
   clearConversations,
@@ -32,9 +33,35 @@ import {
   openConversation,
   receiveAssistantMessage,
   sendUserMessage,
-  setDraftStatus,
   startNewChat,
+  updateChatAction,
 } from '@/store/slices/ai-assistant-slice';
+import type { AiChatRequest } from '@/types/ai';
+
+const EMPTY: ChatMessage[] = [];
+/** The server reads at most this many; older messages would only cost tokens. */
+const MAX_SENT_MESSAGES = 20;
+
+/** What the assistant needs to know: recent messages and what became of its drafts. */
+function buildRequest(history: ChatMessage[], text: string): AiChatRequest {
+  return {
+    messages: [
+      ...history
+        .filter((message) => !message.failed)
+        .slice(1 - MAX_SENT_MESSAGES)
+        .map(({ role, text: said }) => ({ role, text: said })),
+      { role: 'user', text },
+    ],
+    drafts: history
+      .flatMap((message) => message.actions ?? [])
+      .slice(-MAX_SENT_MESSAGES)
+      .map((action) => ({
+        id: action.id,
+        status: action.status,
+        summary: `${action.kind} ${formatBDT(action.amount)} "${action.title}" on ${action.date}, ${action.account_name ?? 'no account'}, ${action.category_name ?? 'no category'}`,
+      })),
+  };
+}
 
 function HeaderButton({
   icon,
@@ -87,55 +114,56 @@ export default function AiChatScreen() {
   const [showHistory, setShowHistory] = React.useState(false);
 
   const active = conversations.find((c) => c.id === activeId) ?? null;
-  const messages = React.useMemo(() => active?.messages ?? [], [active]);
+  const messages = active?.messages ?? EMPTY;
   const isReplying = Boolean(active && replyingId === active.id);
 
-  // Preview replies resolve category and account names from the user's own data.
-  const { data: expenseCategories = [] } = useGetCategoriesQuery({ type: 'expense' });
-  const { data: incomeCategories = [] } = useGetCategoriesQuery({ type: 'income' });
-  const { data: accounts = [] } = useGetAccountsQuery();
-  const contextRef = React.useRef({ expenseCategories, incomeCategories, accounts });
-  React.useEffect(() => {
-    contextRef.current = { expenseCategories, incomeCategories, accounts };
-  }, [expenseCategories, incomeCategories, accounts]);
+  const { data: aiSettings } = useGetAiUserSettingsQuery();
+  const [sendChat] = useSendAiChatMutation();
 
   const firstName =
     (profile?.full_name || user?.email?.split('@')[0] || 'there').trim().split(/\s+/)[0] || 'there';
 
   const handleSend = React.useCallback(
-    (text: string) => {
+    async (text: string) => {
       const conversationId = activeId ?? createId();
-      const now = new Date().toISOString();
       dispatch(
         sendUserMessage({
           conversationId,
-          message: { id: createId(), role: 'user', text, createdAt: now },
+          message: { id: createId(), role: 'user', text, createdAt: new Date().toISOString() },
         })
       );
 
-      // Preview only: a local reply after a short "typing" pause. The store is
-      // global, so the reply still lands if the user leaves this screen.
-      setTimeout(() => {
-        const reply = buildPreviewReply(text, contextRef.current);
-        const message: ChatMessage = {
-          id: createId(),
-          role: 'assistant',
-          text: reply.text,
-          createdAt: new Date().toISOString(),
-          links: reply.links,
-          draft: reply.draft ? { ...reply.draft, status: 'pending' } : undefined,
-        };
-        dispatch(receiveAssistantMessage({ conversationId, message }));
-      }, 700 + Math.random() * 500);
-    },
-    [activeId, dispatch]
-  );
+      // The store is global, so the reply still lands if the user leaves this screen.
+      const reply = (message: Pick<ChatMessage, 'text' | 'actions' | 'links' | 'failed'>) =>
+        dispatch(
+          receiveAssistantMessage({
+            conversationId,
+            message: { id: createId(), role: 'assistant', createdAt: new Date().toISOString(), ...message },
+          })
+        );
 
-  const handleDiscardDraft = React.useCallback(
-    (messageId: string) => {
-      if (activeId) dispatch(setDraftStatus({ conversationId: activeId, messageId, status: 'discarded' }));
+      const { data, error } = await sendChat(buildRequest(messages, text));
+      if (data) {
+        // Drafts shown earlier (e.g. replaced ones) change in place; the rest are new.
+        const known = new Set(messages.flatMap((m) => m.actions ?? []).map((a) => a.id));
+        data.actions.filter((a) => known.has(a.id)).forEach((a) => dispatch(updateChatAction(a)));
+        reply({
+          text: data.text,
+          actions: data.actions.filter((a) => !known.has(a.id) && a.status !== 'discarded'),
+        });
+        return;
+      }
+      const code = (error as { code?: string } | undefined)?.code;
+      reply({
+        text: getErrorMessage(error, 'Could not reach the assistant. Please try again.'),
+        failed: true,
+        links:
+          code === 'no_key' || code === 'shared_limit' || code === 'ai_unavailable'
+            ? [{ label: 'Open AI Settings', href: '/ai-settings' }]
+            : undefined,
+      });
     },
-    [activeId, dispatch]
+    [activeId, dispatch, messages, sendChat]
   );
 
   const goBack = () => (router.canGoBack() ? router.back() : router.replace('/'));
@@ -155,9 +183,13 @@ export default function AiChatScreen() {
             AI Assistant
           </Text>
           <View className="flex-row items-center gap-1.5">
-            <View className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+            <View className={`h-1.5 w-1.5 rounded-full ${aiSettings?.active ? 'bg-emerald-500' : 'bg-amber-500'}`} />
             <Text variant="muted" className="text-[11px]" numberOfLines={1}>
-              Preview · not connected yet
+              {aiSettings?.active
+                ? `${aiSettings.active.display_name} · ${aiSettings.active.key_source === 'own' ? 'your key' : 'shared key'}`
+                : aiSettings
+                  ? 'Needs an API key'
+                  : 'Reads and records your entries'}
             </Text>
           </View>
         </View>
@@ -166,13 +198,18 @@ export default function AiChatScreen() {
         <HeaderButton icon={Wrench} label="AI tools and MCP setup" onPress={() => router.push('/mcp-tools')} />
       </View>
 
-      {/* Preview notice */}
-      <View className="flex-row items-center gap-2 px-4 py-2 bg-amber-500/10 border-b border-amber-500/20">
-        <Icon as={Info} size={13} className="text-amber-700 dark:text-amber-400" />
-        <Text className="text-[11px] text-amber-800 dark:text-amber-300 flex-1">
-          Preview mode: replies are generated on this device and nothing is saved yet.
-        </Text>
-      </View>
+      {aiSettings && !aiSettings.active && (
+        <Pressable
+          onPress={() => router.push('/ai-settings')}
+          accessibilityRole="button"
+          className="flex-row items-center gap-2 px-4 py-2.5 bg-amber-500/10 border-b border-amber-500/20">
+          <Icon as={KeyRound} size={13} className="text-amber-700 dark:text-amber-400" />
+          <Text className="text-xs text-amber-800 dark:text-amber-300 flex-1">
+            Add your Anthropic, OpenAI or Gemini API key to use the assistant.
+          </Text>
+          <Icon as={ChevronRight} size={14} className="text-amber-700 dark:text-amber-400" />
+        </Pressable>
+      )}
 
       <KeyboardAvoidingView
         // Expo is edge-to-edge on Android, so the window does not resize for
@@ -191,7 +228,7 @@ export default function AiChatScreen() {
             inverted
             data={listData}
             keyExtractor={(item) => item.id}
-            renderItem={({ item }) => <MessageBubble message={item} onDiscardDraft={handleDiscardDraft} />}
+            renderItem={({ item }) => <MessageBubble message={item} />}
             // In an inverted list the header renders at the bottom, under the newest message.
             ListHeaderComponent={isReplying ? <TypingIndicator /> : undefined}
             keyboardShouldPersistTaps="handled"
@@ -201,7 +238,7 @@ export default function AiChatScreen() {
           />
         )}
 
-        <ChatComposer onSend={handleSend} disabled={isReplying} bottomInset={keyboardVisible ? 0 : insets.bottom} />
+        <ChatComposer onSend={handleSend} disabled={replyingId !== null} bottomInset={keyboardVisible ? 0 : insets.bottom} />
       </KeyboardAvoidingView>
 
       <ChatHistorySheet
