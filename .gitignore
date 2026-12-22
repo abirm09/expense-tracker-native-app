@@ -42,3 +42,12 @@ example
 # generated native folders
 /ios
 /android
+apps/*/ios
+apps/*/android
+
+# pnpm
+.pnpm-store/
+pnpm-debug.*
+
+# Supabase CLI local state
+apps/*/supabase/.temp/

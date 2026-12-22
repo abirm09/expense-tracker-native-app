@@ -1,0 +1,69 @@
+diff --git a/dist/runtime/native/render-component.js b/dist/runtime/native/render-component.js
+index 88d2ec15de684bae4dc7b124c4ca36ef726395fa..85584477572b22fbbf773255eb1baf4ab315a812 100644
+--- a/dist/runtime/native/render-component.js
++++ b/dist/runtime/native/render-component.js
+@@ -119,25 +119,47 @@ function createAnimatedComponent(Component) {
+     return AnimatedComponent;
+ }
+ function printUpgradeWarning(warning, originalProps) {
+-    console.log(`CssInterop upgrade warning.\n\n${warning}.\n\nThis warning was caused by a component with the props:\n${stringify(originalProps)}\n\nIf adding or removing sibling components caused this warning you should add a unique "key" prop to your components. https://react.dev/learn/rendering-lists#keeping-list-items-in-order-with-key\n`);
++    try {
++        console.warn(`CssInterop upgrade warning: ${warning}`);
++    } catch {
++        // Ignore
++    }
+ }
+ function stringify(object) {
+-    const seen = new WeakSet();
+-    return JSON.stringify(object, function replace(_, value) {
+-        if (!(value !== null && typeof value === "object")) {
+-            return value;
+-        }
+-        if (seen.has(value)) {
+-            return "[Circular]";
+-        }
+-        seen.add(value);
+-        const newValue = Array.isArray(value) ? [] : {};
+-        for (const entry of Object.entries(value)) {
+-            newValue[entry[0]] = replace(entry[0], entry[1]);
+-        }
+-        seen.delete(value);
+-        return newValue;
+-    }, 2);
++    try {
++        const seen = new WeakSet();
++        return JSON.stringify(object, function replace(key, value) {
++            try {
++                if (!(value !== null && typeof value === "object")) {
++                    return value;
++                }
++                if (seen.has(value)) {
++                    return "[Circular]";
++                }
++                seen.add(value);
++                const newValue = Array.isArray(value) ? [] : {};
++                const keys = Object.getOwnPropertyNames(value);
++                for (const k of keys) {
++                    try {
++                        const descriptor = Object.getOwnPropertyDescriptor(value, k);
++                        if (descriptor && typeof descriptor.get === 'function') {
++                            newValue[k] = "[Getter]";
++                            continue;
++                        }
++                        newValue[k] = replace(k, value[k]);
++                    } catch {
++                        newValue[k] = "[Unreadable]";
++                    }
++                }
++                seen.delete(value);
++                return newValue;
++            } catch {
++                return "[Unreadable]";
++            }
++        }, 2);
++    } catch {
++        return "[Props]";
++    }
+ }
+ function getDebugReplacer() {
+     const seen = new WeakSet();
