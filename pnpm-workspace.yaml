@@ -6,3 +6,6 @@ engineStrict: true
 autoInstallPeers: true
 patchedDependencies:
   react-native-css-interop: patches/react-native-css-interop.patch
+
+# React Native tooling (Babel presets, Gradle, Metro) expects a flat node_modules.
+nodeLinker: hoisted
