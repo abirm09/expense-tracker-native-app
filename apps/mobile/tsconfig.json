@@ -17,5 +17,10 @@
     ".expo/types/**/*.ts",
     "expo-env.d.ts",
     "nativewind-env.d.ts"
+  ],
+  // Edge Functions run on Deno with their own types; they are not part of the app build.
+  "exclude": [
+    "node_modules",
+    "supabase/functions"
   ]
 }

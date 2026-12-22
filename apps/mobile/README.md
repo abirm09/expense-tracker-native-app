@@ -16,6 +16,40 @@ Run these files in the Supabase SQL Editor in order:
    `Database error saving new user`. It repairs the legacy `accounts` table,
    backfills per-user defaults and re-links old global categories. It is
    idempotent, so it is safe to run more than once.
+4. `supabase/add_receivable_payable_ledger.sql` — contacts and the
+   Receivable & Payable ledger.
+5. `supabase/security_hardening.sql` — **required on every project.** Hides
+   the PIN hash from the client, rate-limits PIN guesses, blocks transactions
+   and budgets that reference another user's accounts/categories/contacts,
+   locks down the seed helpers and fixes balance recalculation. Idempotent.
+6. `supabase/ai_settings.sql` — AI providers, encrypted API keys (Supabase
+   Vault), the model catalog with prices, usage tracking and the owner-only
+   admin RPCs. Idempotent. Then make yourself the owner:
+
+   ```sql
+   insert into public.app_admins (user_id)
+   select id from auth.users where email = 'you@example.com'
+   on conflict do nothing;
+   ```
+
+## AI settings (owner only)
+
+The owner sees **AI Settings** in the sidebar and on Profile. There you add one
+API key per provider (Anthropic, OpenAI, Gemini), test it, turn providers and
+models on or off, edit prices and pick the app default model.
+
+- Keys are write-only: they are stored in Supabase Vault and the app only ever
+  sees `configured` and the last four characters.
+- The connection test runs in the `ai-settings` Edge Function, which is the
+  only place a decrypted key is used. Deploy it once:
+
+  ```sh
+  supabase functions deploy ai-settings --project-ref <your-project-ref>
+  ```
+
+- Future AI features (the assistant and MCP tools) call
+  `supabase/functions/_shared/ai/runtime.ts`, which picks the default model and
+  records tokens and cost per user in `ai_usage_events`.
 
 The app's login screen supports **Sign In**, **Create Account**, and **Forgot password**. Each new account is seeded with its own default accounts and categories by the database trigger.
 

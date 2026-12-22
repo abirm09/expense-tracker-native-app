@@ -10,6 +10,8 @@ module.exports = defineConfig([
       ".expo/**",
       "dist/**",
       "web-build/**",
+      // Deno Edge Functions (checked with `deno check`, not the app's ESLint).
+      "supabase/functions/**",
     ],
   },
 ]);
