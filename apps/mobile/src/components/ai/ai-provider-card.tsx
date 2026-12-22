@@ -19,13 +19,13 @@ import {
   useTestAiProviderMutation,
   useUpdateAiProviderMutation,
 } from '@/store/api/ai-settings-api';
-import { AI_API_KEY_PATTERNS, AI_PROVIDER_LABELS, AiCredentialStatus } from '@/types/ai';
+import { AI_API_KEY_PATTERNS, AI_PROVIDER_LABELS, AiCredentialStatus, AiKeyScope } from '@/types/ai';
 
 /**
  * One provider: replace or remove its key (never shown again after saving),
  * turn it on or off, and test it against the provider.
  */
-export function AiProviderCard({ entry }: { entry: AiCredentialStatus }) {
+export function AiProviderCard({ entry, scope }: { entry: AiCredentialStatus; scope: AiKeyScope }) {
   const { provider } = entry;
   const label = AI_PROVIDER_LABELS[provider];
   const keyRule = AI_API_KEY_PATTERNS[provider];
@@ -52,11 +52,11 @@ export function AiProviderCard({ entry }: { entry: AiCredentialStatus }) {
     setKeyError(null);
     setTestMessage(null);
     try {
-      await updateProvider({ provider, apiKey: trimmed }).unwrap();
+      await updateProvider({ scope, provider, apiKey: trimmed }).unwrap();
       // Clear the field right away: the key is never kept in app state.
       setApiKey('');
       setShowKey(false);
-      const result = await testProvider(provider).unwrap();
+      const result = await testProvider({ provider, scope }).unwrap();
       setTestMessage({ ok: result.ok, text: result.message });
     } catch (err) {
       setKeyError(getErrorMessage(err, 'Could not save the key.'));
@@ -66,7 +66,7 @@ export function AiProviderCard({ entry }: { entry: AiCredentialStatus }) {
   const handleTest = async () => {
     setTestMessage(null);
     try {
-      const result = await testProvider(provider).unwrap();
+      const result = await testProvider({ provider, scope }).unwrap();
       setTestMessage({ ok: result.ok, text: result.message });
     } catch (err) {
       setTestMessage({ ok: false, text: getErrorMessage(err, 'Could not run the test.') });
@@ -75,7 +75,7 @@ export function AiProviderCard({ entry }: { entry: AiCredentialStatus }) {
 
   const handleToggle = async (enabled: boolean) => {
     try {
-      await updateProvider({ provider, enabled }).unwrap();
+      await updateProvider({ scope, provider, enabled }).unwrap();
     } catch (err) {
       showAlert('Could not update provider', getErrorMessage(err, 'Please try again.'));
     }
@@ -84,12 +84,14 @@ export function AiProviderCard({ entry }: { entry: AiCredentialStatus }) {
   const handleRemove = () => {
     confirmAction({
       title: `Remove the ${label} key?`,
-      message: 'Features that use this provider stop working until a new key is saved.',
+      message: scope === 'own'
+          ? 'The assistant stops using this provider until you save a new key.'
+          : 'People using the shared key lose access to this provider until a new key is saved.',
       confirmText: 'Remove key',
       destructive: true,
       onConfirm: async () => {
         try {
-          await updateProvider({ provider, clearApiKey: true }).unwrap();
+          await updateProvider({ scope, provider, clearApiKey: true }).unwrap();
           setTestMessage(null);
         } catch (err) {
           showAlert('Could not remove the key', getErrorMessage(err, 'Please try again.'));
@@ -159,7 +161,7 @@ export function AiProviderCard({ entry }: { entry: AiCredentialStatus }) {
             <Text className="text-[11px] text-destructive">{keyError}</Text>
           ) : (
             <Text variant="muted" className="text-[11px]">
-              Stored encrypted in Supabase Vault. It cannot be viewed again after saving.
+              Stored encrypted. It cannot be viewed again after saving.
             </Text>
           )}
         </View>

@@ -417,6 +417,30 @@ export interface Database {
         };
         Returns: Json;
       };
+      // ---- Own keys, assistant tools and MCP (supabase/ai_user_keys_and_tools.sql).
+      ai_admin_set_shared_key: {
+        Args: { p_enabled: boolean | null; p_daily_requests?: number | null };
+        Returns: Json;
+      };
+      ai_user_get_settings: { Args: Record<string, never>; Returns: Json };
+      ai_user_update_provider: {
+        Args: {
+          p_provider: 'ANTHROPIC' | 'OPENAI' | 'GEMINI';
+          p_api_key?: string | null;
+          p_clear_api_key?: boolean;
+          p_enabled?: boolean | null;
+        };
+        Returns: Json;
+      };
+      ai_user_set_model: { Args: { p_id: string | null }; Returns: Json };
+      ai_user_get_mcp: { Args: Record<string, never>; Returns: Json };
+      ai_user_update_mcp: { Args: { p_changes: Json }; Returns: Json };
+      ai_user_create_mcp_token: {
+        Args: { p_name: string; p_days?: number; p_timezone?: string | null };
+        Returns: Json;
+      };
+      ai_user_revoke_mcp_token: { Args: { p_id: string }; Returns: undefined };
+      ai_user_resolve_action: { Args: { p_id: string; p_approve: boolean }; Returns: Json };
     };
     Enums: {
       ai_provider: 'ANTHROPIC' | 'OPENAI' | 'GEMINI';

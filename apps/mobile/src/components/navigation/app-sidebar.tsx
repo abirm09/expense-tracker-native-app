@@ -31,7 +31,6 @@ import { useAuth } from '@/context/auth-context';
 import { useAppTheme } from '@/context/theme-context';
 import { confirmAction } from '@/lib/dialogs';
 import { useAppDispatch, useAppSelector } from '@/store';
-import { useGetIsAppAdminQuery } from '@/store/api/ai-settings-api';
 import { closeSidebar } from '@/store/slices/ui-slice';
 
 interface NavItem {
@@ -102,6 +101,14 @@ const NAV_ITEMS: NavItem[] = [
     icon: PieChart,
   },
   {
+    id: 'ai-settings',
+    label: 'AI Settings',
+    subtitle: 'Your API keys & model',
+    route: '/ai-settings',
+    activePaths: ['/ai-settings'],
+    icon: Bot,
+  },
+  {
     id: 'profile',
     label: 'Profile & Security',
     subtitle: 'PIN & account settings',
@@ -113,18 +120,6 @@ const NAV_ITEMS: NavItem[] = [
 
 const PROFILE_ITEM = NAV_ITEMS.find((item) => item.id === 'profile')!;
 
-/** Only shown to the app owner (public.app_admins). */
-const AI_SETTINGS_ITEM: NavItem = {
-  id: 'ai-settings',
-  label: 'AI Settings',
-  subtitle: 'Providers, keys & models',
-  route: '/ai-settings',
-  activePaths: ['/ai-settings'],
-  icon: Bot,
-  badge: 'Owner',
-  badgeColor: '#d97706',
-};
-
 export function AppSidebar() {
   const dispatch = useAppDispatch();
   const isSidebarOpen = useAppSelector((state) => state.ui.isSidebarOpen);
@@ -132,8 +127,6 @@ export function AppSidebar() {
   const { user, profile, hasPin, lockApp, signOut } = useAuth();
   const { isDark, toggleTheme } = useAppTheme();
   const [showCategoryModal, setShowCategoryModal] = React.useState(false);
-  const { data: isAdmin } = useGetIsAppAdminQuery(undefined, { skip: !user });
-  const navItems = isAdmin ? [...NAV_ITEMS, AI_SETTINGS_ITEM] : NAV_ITEMS;
 
   const displayName = profile?.full_name || user?.email?.split('@')[0] || 'User';
 
@@ -267,7 +260,7 @@ export function AppSidebar() {
                   Menu Navigation
                 </Text>
 
-                {navItems.map((item) => {
+                {NAV_ITEMS.map((item) => {
                   const active = isCurrentActive(item);
                   const IconComp = item.icon;
 

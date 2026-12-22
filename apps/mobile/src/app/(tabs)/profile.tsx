@@ -30,7 +30,6 @@ import { useAuth } from '@/context/auth-context';
 import { useAppTheme } from '@/context/theme-context';
 import { confirmAction, showAlert } from '@/lib/dialogs';
 import { cn } from '@/lib/utils';
-import { useGetIsAppAdminQuery } from '@/store/api/ai-settings-api';
 
 export default function ProfileScreen() {
   const { user, profile, hasPin, lockApp, signOut, disableAppPin } = useAuth();
@@ -39,7 +38,6 @@ export default function ProfileScreen() {
   const [showSetupModal, setShowSetupModal] = React.useState(false);
   const [showDisableModal, setShowDisableModal] = React.useState(false);
   const [showCategoryModal, setShowCategoryModal] = React.useState(false);
-  const { data: isAdmin } = useGetIsAppAdminQuery(undefined, { skip: !user });
 
   const displayName = profile?.full_name || user?.email?.split('@')[0] || 'User';
 
@@ -299,32 +297,30 @@ export default function ProfileScreen() {
           </CardContent>
         </Card>
 
-        {/* AI Settings (app owner only) */}
-        {isAdmin && (
-          <Card className="border-border">
-            <CardContent className="flex-row items-center justify-between py-4">
-              <View className="flex-row items-center gap-3 flex-1 pr-2">
-                <View className="h-10 w-10 rounded-xl bg-amber-500/10 items-center justify-center">
-                  <Icon as={Bot} size={20} className="text-amber-600 dark:text-amber-400" />
-                </View>
-                <View className="flex-1">
-                  <Text className="font-semibold text-sm">AI Settings</Text>
-                  <Text variant="muted" className="text-xs">
-                    AI providers, API keys, models and pricing (owner only)
-                  </Text>
-                </View>
+        {/* AI Settings */}
+        <Card className="border-border">
+          <CardContent className="flex-row items-center justify-between py-4">
+            <View className="flex-row items-center gap-3 flex-1 pr-2">
+              <View className="h-10 w-10 rounded-xl bg-amber-500/10 items-center justify-center">
+                <Icon as={Bot} size={20} className="text-amber-600 dark:text-amber-400" />
               </View>
+              <View className="flex-1">
+                <Text className="font-semibold text-sm">AI Settings</Text>
+                <Text variant="muted" className="text-xs">
+                  Your own AI provider keys and model
+                </Text>
+              </View>
+            </View>
 
-              <Button
-                size="sm"
-                variant="outline"
-                onPress={() => router.navigate('/ai-settings')}
-                className="flex-row items-center gap-1">
-                <Text className="text-xs font-medium">Manage</Text>
-              </Button>
-            </CardContent>
-          </Card>
-        )}
+            <Button
+              size="sm"
+              variant="outline"
+              onPress={() => router.navigate('/ai-settings')}
+              className="flex-row items-center gap-1">
+              <Text className="text-xs font-medium">Manage</Text>
+            </Button>
+          </CardContent>
+        </Card>
 
         {/* Theme Settings */}
         <Card className="border-border">
