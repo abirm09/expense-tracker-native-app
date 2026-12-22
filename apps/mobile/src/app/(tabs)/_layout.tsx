@@ -9,6 +9,12 @@ import { AppSidebar } from '@/components/navigation/app-sidebar';
 import { Icon } from '@/components/ui/icon';
 import { NAV_THEME } from '@/lib/theme';
 
+/**
+ * Hides the button of screens that are opened from elsewhere in the app. Not
+ * `href: null`: since expo-router 58 that also redirects away from the screen.
+ */
+const HIDDEN = { display: 'none' } as const;
+
 export default function TabLayout() {
   const { colorScheme } = useColorScheme();
   const theme = NAV_THEME[colorScheme ?? 'light'];
@@ -73,42 +79,42 @@ export default function TabLayout() {
           name="debts"
           options={{
             title: 'Receivable & Payable',
-            href: null,
+            tabBarItemStyle: HIDDEN,
           }}
         />
         <Tabs.Screen
           name="debt-user"
           options={{
             title: 'User Ledger',
-            href: null,
+            tabBarItemStyle: HIDDEN,
           }}
         />
         <Tabs.Screen
           name="expenses"
           options={{
             title: 'Expenses',
-            href: null,
+            tabBarItemStyle: HIDDEN,
           }}
         />
         <Tabs.Screen
           name="income"
           options={{
             title: 'Income',
-            href: null,
+            tabBarItemStyle: HIDDEN,
           }}
         />
         <Tabs.Screen
           name="reports"
           options={{
             title: 'Reports',
-            href: null,
+            tabBarItemStyle: HIDDEN,
           }}
         />
         <Tabs.Screen
           name="ai-settings"
           options={{
             title: 'AI Settings',
-            href: null,
+            tabBarItemStyle: HIDDEN,
           }}
         />
       </Tabs>

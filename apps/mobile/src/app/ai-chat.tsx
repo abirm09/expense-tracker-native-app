@@ -200,7 +200,7 @@ export default function AiChatScreen() {
 
       {aiSettings && !aiSettings.active && (
         <Pressable
-          onPress={() => router.push('/ai-settings')}
+          onPress={() => router.navigate('/ai-settings')}
           accessibilityRole="button"
           className="flex-row items-center gap-2 px-4 py-2.5 bg-amber-500/10 border-b border-amber-500/20">
           <Icon as={KeyRound} size={13} className="text-amber-700 dark:text-amber-400" />
