@@ -28,6 +28,8 @@ import {
 import { useGetCategoriesQuery } from '@/store/api/categories-api';
 import { useAddExpenseMutation } from '@/store/api/expenses-api';
 import { Account } from '@/types/database.types';
+import { getErrorMessage } from '@/lib/errors';
+import { parseAmount } from '@/lib/amount';
 
 export type TransactionType = 'expense' | 'income' | 'transfer';
 
@@ -121,12 +123,12 @@ function AddTransactionModalContent({
   const isExpense = transactionType === 'expense';
 
   const handleSubmit = async () => {
-    const cleanAmount = amount.replace(/,/g, '').trim();
-    const numericAmount = parseFloat(cleanAmount);
-    if (isNaN(numericAmount) || numericAmount <= 0) {
-      setError('Please enter a valid amount greater than 0');
+    const parsed = parseAmount(amount);
+    if (!parsed.ok) {
+      setError(parsed.error);
       return;
     }
+    const numericAmount = parsed.value;
 
     if (date && !isValidDateString(date)) {
       setError('Please enter the date as YYYY-MM-DD');
@@ -159,7 +161,7 @@ function AddTransactionModalContent({
 
         handleClose();
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : 'Transfer failed';
+        const msg = getErrorMessage(err, 'Transfer failed');
         setError(msg);
       }
       return;
@@ -196,7 +198,7 @@ function AddTransactionModalContent({
 
       handleClose();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to save transaction';
+      const msg = getErrorMessage(err, 'Failed to save transaction');
       setError(msg);
     }
   };

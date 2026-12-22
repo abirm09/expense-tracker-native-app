@@ -28,6 +28,7 @@ import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
 import { Text } from '@/components/ui/text';
 import { formatBDT } from '@/lib/format-currency';
+import { usePullToRefresh } from '@/lib/use-pull-to-refresh';
 import {
   useGetContactsQuery,
   useGetDebtSummaryQuery,
@@ -44,22 +45,17 @@ export default function DebtsScreen() {
   const {
     data: contacts = [],
     isLoading: isLoadingContacts,
-    isFetching: isFetchingContacts,
     refetch: refetchContacts,
   } = useGetContactsQuery();
 
   const {
     data: summary,
-    isFetching: isFetchingSummary,
     refetch: refetchSummary,
   } = useGetDebtSummaryQuery();
 
-  const isRefreshing = isFetchingContacts || isFetchingSummary;
-
-  const handleRefresh = React.useCallback(() => {
-    refetchContacts();
-    refetchSummary();
-  }, [refetchContacts, refetchSummary]);
+  const { refreshing, onRefresh } = usePullToRefresh(() =>
+    Promise.all([refetchContacts(), refetchSummary()])
+  );
 
   // Filter contacts by search and debt status
   const filteredContacts = React.useMemo(() => {
@@ -101,16 +97,16 @@ export default function DebtsScreen() {
   };
 
   return (
-    <SafeAreaView className="flex-1 bg-background" edges={['top']}>
+    <SafeAreaView className="flex-1 bg-background" edges={['top', 'left', 'right']}>
       {/* Top Header */}
       <View className="px-5 py-3 border-b border-border flex-row items-center justify-between">
-        <View className="flex-row items-center gap-3">
+        <View className="flex-row items-center gap-3 flex-1 mr-2">
           <HamburgerButton />
-          <View>
-            <Text variant="h3" className="font-extrabold text-foreground">
+          <View className="flex-1">
+            <Text variant="h3" className="font-extrabold text-foreground" numberOfLines={1}>
               Receivable & Payable
             </Text>
-            <Text variant="muted" className="text-xs">
+            <Text variant="muted" className="text-xs" numberOfLines={1}>
               Lend, borrow & user ledger
             </Text>
           </View>
@@ -119,6 +115,8 @@ export default function DebtsScreen() {
         <View className="flex-row items-center gap-2">
           <Pressable
             onPress={() => setShowAddContactModal(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Add user"
             className="h-9 px-3 rounded-xl bg-primary flex-row items-center gap-1.5 shadow-sm active:opacity-80">
             <Icon as={UserPlus} size={15} className="text-primary-foreground" />
             <Text className="text-xs font-bold text-primary-foreground">+ User</Text>
@@ -128,10 +126,9 @@ export default function DebtsScreen() {
 
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerClassName="p-5 pb-24 gap-4"
-        refreshControl={
-          <RefreshControl refreshing={isRefreshing} onRefresh={handleRefresh} />
-        }>
+        contentContainerClassName="p-5 pb-28 gap-4 max-w-2xl mx-auto w-full"
+        keyboardShouldPersistTaps="handled"
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
         {/* Ledger Summary Cards */}
         <Card className="border-border shadow-xs overflow-hidden">
           <CardHeader className="pb-2">
@@ -154,6 +151,8 @@ export default function DebtsScreen() {
                 Net Outstanding Position
               </Text>
               <CardTitle
+                numberOfLines={1}
+                adjustsFontSizeToFit
                 className={`text-2xl font-extrabold mt-0.5 ${
                   netBalance > 0
                     ? 'text-amber-600 dark:text-amber-400'
@@ -162,11 +161,14 @@ export default function DebtsScreen() {
                     : 'text-foreground'
                 }`}>
                 {netBalance > 0
-                  ? `+${formatBDT(netBalance)} (Net To Collect)`
+                  ? `+${formatBDT(netBalance)}`
                   : netBalance < 0
-                  ? `-${formatBDT(Math.abs(netBalance))} (Net To Pay)`
-                  : '৳0.00 (All Clear)'}
+                  ? `-${formatBDT(Math.abs(netBalance))}`
+                  : formatBDT(0)}
               </CardTitle>
+              <Text variant="muted" className="text-[11px] mt-0.5">
+                {netBalance > 0 ? 'Net to collect' : netBalance < 0 ? 'Net to pay' : 'All clear'}
+              </Text>
             </View>
           </CardHeader>
 
@@ -248,6 +250,8 @@ export default function DebtsScreen() {
           {searchQuery.trim().length > 0 && (
             <Pressable
               onPress={() => setSearchQuery('')}
+              hitSlop={8}
+              accessibilityLabel="Clear search"
               className="absolute right-3 top-3 h-5 w-5 rounded-full bg-muted items-center justify-center">
               <Icon as={X} size={12} className="text-muted-foreground" />
             </Pressable>
@@ -339,21 +343,31 @@ export default function DebtsScreen() {
               <Text className="text-base font-bold text-foreground text-center">
                 {searchQuery.trim()
                   ? 'No matching users found'
-                  : filterTab !== 'all'
-                  ? `No ${filterTab} users`
+                  : contacts.length > 0
+                  ? filterTab === 'receivable'
+                    ? 'Nobody owes you right now'
+                    : filterTab === 'payable'
+                    ? 'You do not owe anyone'
+                    : filterTab === 'settled'
+                    ? 'No settled users yet'
+                    : 'No users found'
                   : 'No users created yet'}
               </Text>
               <Text variant="muted" className="text-xs text-center max-w-xs">
                 {searchQuery.trim()
                   ? 'Try searching with a different name or phone number.'
+                  : contacts.length > 0
+                  ? 'Pick another tab to see the rest of your users.'
                   : 'Create a user with name, phone and WhatsApp to start tracking money you lend or borrow.'}
               </Text>
+              {contacts.length === 0 && !searchQuery.trim() && (
               <Button
                 onPress={() => setShowAddContactModal(true)}
                 className="mt-2 h-10 px-5 rounded-xl flex-row items-center gap-2">
                 <Icon as={UserPlus} size={16} className="text-primary-foreground" />
                 <Text className="font-bold text-primary-foreground text-xs">Add First User</Text>
               </Button>
+              )}
             </View>
           ) : (
             filteredContacts.map((contact) => (

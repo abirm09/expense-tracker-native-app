@@ -365,9 +365,61 @@ export interface Database {
           error?: string;
         };
       };
+      // ---- AI settings (supabase/ai_settings.sql); payloads typed in '@/types/ai'.
+      is_app_admin: {
+        Args: Record<string, never>;
+        Returns: boolean;
+      };
+      ai_admin_get_settings: {
+        Args: Record<string, never>;
+        Returns: Json;
+      };
+      ai_admin_update_provider: {
+        Args: {
+          p_provider: 'ANTHROPIC' | 'OPENAI' | 'GEMINI';
+          p_api_key?: string | null;
+          p_clear_api_key?: boolean;
+          p_enabled?: boolean | null;
+        };
+        Returns: Json;
+      };
+      ai_admin_create_model: {
+        Args: {
+          p_provider: 'ANTHROPIC' | 'OPENAI' | 'GEMINI';
+          p_model_id: string;
+          p_display_name: string;
+          p_input_price: string;
+          p_output_price: string;
+          p_cached_input_price?: string | null;
+          p_context_window?: number | null;
+          p_notes?: string | null;
+          p_enabled?: boolean;
+        };
+        Returns: Json;
+      };
+      ai_admin_update_model: {
+        Args: {
+          p_id: string;
+          p_changes: Json;
+        };
+        Returns: Json;
+      };
+      ai_admin_set_default_model: {
+        Args: {
+          p_id: string;
+          p_scope: 'global' | 'provider';
+        };
+        Returns: Json;
+      };
+      ai_admin_delete_model: {
+        Args: {
+          p_id: string;
+        };
+        Returns: Json;
+      };
     };
     Enums: {
-      [_ in never]: never;
+      ai_provider: 'ANTHROPIC' | 'OPENAI' | 'GEMINI';
     };
     CompositeTypes: {
       [_ in never]: never;

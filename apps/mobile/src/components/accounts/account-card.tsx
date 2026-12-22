@@ -5,7 +5,7 @@ import {
   Trash2,
 } from 'lucide-react-native';
 import * as React from 'react';
-import { Alert, Pressable, View } from 'react-native';
+import { Pressable, View } from 'react-native';
 
 import {
   getAccountIcon,
@@ -15,6 +15,8 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent } from '@/components/ui/card';
 import { Icon } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
+import { confirmAction, showAlert } from '@/lib/dialogs';
+import { getErrorMessage } from '@/lib/errors';
 import { formatBDT } from '@/lib/format-currency';
 import { useDeleteAccountMutation } from '@/store/api/accounts-api';
 import { Account } from '@/types/database.types';
@@ -36,25 +38,19 @@ export function AccountCard({ account, onEdit, onTransfer }: AccountCardProps) {
 
   const handleDelete = () => {
     setShowMenu(false);
-    Alert.alert(
-      'Delete Account',
-      `Are you sure you want to delete "${account.name}"? Transactions in this account will remain in history as unlinked.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await deleteAccount(account.id).unwrap();
-            } catch (err: unknown) {
-              const msg = err instanceof Error ? err.message : 'Failed to delete account';
-              Alert.alert('Error', msg);
-            }
-          },
-        },
-      ]
-    );
+    confirmAction({
+      title: 'Delete Account',
+      message: `Are you sure you want to delete "${account.name}"? Its transactions stay in history but will no longer be linked to an account.`,
+      confirmText: 'Delete',
+      destructive: true,
+      onConfirm: async () => {
+        try {
+          await deleteAccount(account.id).unwrap();
+        } catch (err: unknown) {
+          showAlert('Error', getErrorMessage(err, 'Failed to delete account'));
+        }
+      },
+    });
   };
 
   return (
@@ -92,6 +88,10 @@ export function AccountCard({ account, onEdit, onTransfer }: AccountCardProps) {
           {/* Quick Menu Toggle */}
           <Pressable
             onPress={() => setShowMenu(!showMenu)}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={`${account.name} options`}
+            accessibilityState={{ expanded: showMenu }}
             className="h-8 w-8 rounded-full items-center justify-center active:bg-muted">
             <Icon as={MoreVertical} size={16} className="text-muted-foreground" />
           </Pressable>
@@ -120,11 +120,13 @@ export function AccountCard({ account, onEdit, onTransfer }: AccountCardProps) {
 
         {/* Account Balance & Transfer CTA */}
         <View className="flex-row items-end justify-between pt-1 border-t border-border/50">
-          <View>
+          <View className="flex-1 mr-2">
             <Text variant="muted" className="text-[11px] font-medium">
               Current Available Balance
             </Text>
             <Text
+              numberOfLines={1}
+              adjustsFontSizeToFit
               className={`text-2xl font-extrabold mt-0.5 ${
                 isPositive ? 'text-foreground' : 'text-destructive'
               }`}>

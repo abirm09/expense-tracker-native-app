@@ -32,6 +32,8 @@ import {
   useRecordDebtTransactionMutation,
 } from '@/store/api/debts-api';
 import { DebtType } from '@/types/database.types';
+import { getErrorMessage } from '@/lib/errors';
+import { parseAmount } from '@/lib/amount';
 
 interface RecordDebtModalProps {
   visible: boolean;
@@ -92,13 +94,12 @@ function RecordDebtModalContent({
   const quickAmounts = [500, 1000, 2000, 5000, 10000];
 
   const handleSubmit = async () => {
-    const cleanAmount = amount.replace(/,/g, '').trim();
-    const numericAmount = parseFloat(cleanAmount);
-
-    if (isNaN(numericAmount) || numericAmount <= 0) {
-      setError('Please enter a valid amount greater than 0');
+    const parsed = parseAmount(amount);
+    if (!parsed.ok) {
+      setError(parsed.error);
       return;
     }
+    const numericAmount = parsed.value;
 
     if (!effectiveContactId) {
       setError('Please select or create a contact');
@@ -137,7 +138,7 @@ function RecordDebtModalContent({
       onSuccess?.();
       onClose();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to record transaction';
+      const msg = getErrorMessage(err, 'Failed to record transaction');
       setError(msg);
     }
   };

@@ -19,6 +19,8 @@ import {
   useUpdateContactMutation,
 } from '@/store/api/debts-api';
 import { Contact } from '@/types/database.types';
+import { getErrorMessage } from '@/lib/errors';
+import { isValidPhoneNumber } from '@/lib/contact-links';
 
 interface ContactFormModalProps {
   visible: boolean;
@@ -65,6 +67,18 @@ function ContactFormModalContent({
       setError('Phone number is required');
       return;
     }
+    if (!isValidPhoneNumber(cleanPhone)) {
+      setError('Enter a valid phone number (6–15 digits)');
+      return;
+    }
+    if (whatsapp.trim() && !isValidPhoneNumber(whatsapp.trim())) {
+      setError('Enter a valid WhatsApp number (6–15 digits)');
+      return;
+    }
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      setError('Enter a valid email address');
+      return;
+    }
 
     setError(null);
 
@@ -91,7 +105,7 @@ function ContactFormModalContent({
       }
       onClose();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to save contact';
+      const msg = getErrorMessage(err, 'Failed to save contact');
       setError(msg);
     }
   };

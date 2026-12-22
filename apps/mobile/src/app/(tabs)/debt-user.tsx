@@ -15,8 +15,6 @@ import {
 import * as React from 'react';
 import {
   ActivityIndicator,
-  Alert,
-  Linking,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -31,7 +29,11 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Icon } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
+import { callPhone, openWhatsApp } from '@/lib/contact-links';
+import { confirmAction, showAlert } from '@/lib/dialogs';
+import { getErrorMessage } from '@/lib/errors';
 import { formatBDT } from '@/lib/format-currency';
+import { usePullToRefresh } from '@/lib/use-pull-to-refresh';
 import {
   useDeleteContactMutation,
   useDeleteDebtTransactionMutation,
@@ -40,8 +42,23 @@ import {
 } from '@/store/api/debts-api';
 import { DebtType, ExpenseWithCategory } from '@/types/database.types';
 
-export default function DebtUserProfileScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+export default function DebtUserProfileRoute() {
+  const { id } = useLocalSearchParams<{ id?: string }>();
+  // This hidden tab screen stays mounted between visits; keying by id resets
+  // filters and open modals when another user's ledger is opened.
+  return <DebtUserProfileScreen key={id ?? 'none'} id={id} />;
+}
+
+/** Back to wherever the user came from, or to the ledger list on a deep link. */
+function goBackToLedger() {
+  if (router.canGoBack()) {
+    router.back();
+  } else {
+    router.navigate('/debts');
+  }
+}
+
+function DebtUserProfileScreen({ id }: { id?: string }) {
   const [filterType, setFilterType] = React.useState<'all' | 'receivable' | 'payable' | 'repayment'>('all');
   const [showEditContactModal, setShowEditContactModal] = React.useState(false);
   const [showRecordModal, setShowRecordModal] = React.useState(false);
@@ -50,26 +67,21 @@ export default function DebtUserProfileScreen() {
   const {
     data: contact,
     isLoading: isLoadingContact,
-    isFetching: isFetchingContact,
     refetch: refetchContact,
-  } = useGetContactQuery(id as string, { skip: !id });
+  } = useGetContactQuery(id ?? '', { skip: !id });
 
   const {
     data: transactions = [],
     isLoading: isLoadingTransactions,
-    isFetching: isFetchingTransactions,
     refetch: refetchTransactions,
-  } = useGetDebtTransactionsQuery({ contact_id: id }, { skip: !id });
+  } = useGetDebtTransactionsQuery({ contact_id: id ?? null }, { skip: !id });
 
   const [deleteContact] = useDeleteContactMutation();
   const [deleteDebtTransaction] = useDeleteDebtTransactionMutation();
 
-  const isRefreshing = isFetchingContact || isFetchingTransactions;
-
-  const handleRefresh = React.useCallback(() => {
-    refetchContact();
-    refetchTransactions();
-  }, [refetchContact, refetchTransactions]);
+  const { refreshing, onRefresh } = usePullToRefresh(() =>
+    Promise.all([refetchContact(), refetchTransactions()])
+  );
 
   const displayName = contact?.name?.trim() || contact?.phone || 'User';
   const netBalance = contact?.net_balance ?? 0;
@@ -91,85 +103,46 @@ export default function DebtUserProfileScreen() {
     });
   }, [transactions, filterType]);
 
-  const handleOpenWhatsApp = async () => {
-    if (!contact) return;
-    const phoneToUse = contact.whatsapp?.trim() || contact.phone;
-    let cleanNumber = phoneToUse.replace(/[^0-9]/g, '');
-
-    if (cleanNumber.startsWith('01') && cleanNumber.length === 11) {
-      cleanNumber = '88' + cleanNumber;
-    }
-
-    const whatsappUrl = `whatsapp://send?phone=${cleanNumber}`;
-    const webUrl = `https://wa.me/${cleanNumber}`;
-
-    try {
-      const supported = await Linking.canOpenURL(whatsappUrl);
-      if (supported) {
-        await Linking.openURL(whatsappUrl);
-      } else {
-        await Linking.openURL(webUrl);
-      }
-    } catch {
-      Alert.alert('Error', 'Could not open WhatsApp');
-    }
+  const handleOpenWhatsApp = () => {
+    if (contact) void openWhatsApp(contact.phone, contact.whatsapp);
   };
 
-  const handlePhoneCall = async () => {
-    if (!contact) return;
-    const cleanNumber = contact.phone.replace(/[^0-9+]/g, '');
-    try {
-      await Linking.openURL(`tel:${cleanNumber}`);
-    } catch {
-      Alert.alert('Error', 'Could not initiate phone call');
-    }
+  const handlePhoneCall = () => {
+    if (contact) void callPhone(contact.phone);
   };
 
   const handleDeleteUser = () => {
     if (!contact) return;
-    Alert.alert(
-      'Delete User',
-      `Are you sure you want to delete "${displayName}"? All associated debt records and account transactions will also be updated.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await deleteContact(contact.id).unwrap();
-              router.replace('/(tabs)/debts' as any);
-            } catch (err: unknown) {
-              const msg = err instanceof Error ? err.message : 'Could not delete user';
-              Alert.alert('Error', msg);
-            }
-          },
-        },
-      ]
-    );
+    confirmAction({
+      title: 'Delete User',
+      message: `Delete "${displayName}"? All of their lend, borrow and repayment records will be deleted too, and the linked account balances will be recalculated.`,
+      confirmText: 'Delete',
+      destructive: true,
+      onConfirm: async () => {
+        try {
+          await deleteContact(contact.id).unwrap();
+          router.replace('/debts');
+        } catch (err: unknown) {
+          showAlert('Error', getErrorMessage(err, 'Could not delete user'));
+        }
+      },
+    });
   };
 
   const handleDeleteTransaction = (tx: ExpenseWithCategory) => {
-    Alert.alert(
-      'Delete Transaction',
-      `Delete "${tx.title}" of ${formatBDT(tx.amount)}? Account balance will be restored accordingly.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await deleteDebtTransaction(tx.id).unwrap();
-              refetchContact();
-            } catch (err: unknown) {
-              const msg = err instanceof Error ? err.message : 'Could not delete entry';
-              Alert.alert('Error', msg);
-            }
-          },
-        },
-      ]
-    );
+    confirmAction({
+      title: 'Delete Transaction',
+      message: `Delete "${tx.title}" of ${formatBDT(tx.amount)}? The account balance will be restored accordingly.`,
+      confirmText: 'Delete',
+      destructive: true,
+      onConfirm: async () => {
+        try {
+          await deleteDebtTransaction(tx.id).unwrap();
+        } catch (err: unknown) {
+          showAlert('Error', getErrorMessage(err, 'Could not delete entry'));
+        }
+      },
+    });
   };
 
   const handleOpenRecordModal = (type: DebtType) => {
@@ -195,7 +168,7 @@ export default function DebtUserProfileScreen() {
         <Text variant="muted" className="text-xs text-center">
           The requested user profile does not exist or has been removed.
         </Text>
-        <Button onPress={() => router.back()} className="mt-2">
+        <Button onPress={goBackToLedger} className="mt-2">
           <Text className="text-primary-foreground font-bold text-xs">Go Back</Text>
         </Button>
       </SafeAreaView>
@@ -203,13 +176,15 @@ export default function DebtUserProfileScreen() {
   }
 
   return (
-    <SafeAreaView className="flex-1 bg-background" edges={['top']}>
+    <SafeAreaView className="flex-1 bg-background" edges={['top', 'left', 'right']}>
       {/* Top Header */}
       <View className="px-5 py-3 border-b border-border flex-row items-center justify-between">
         <View className="flex-row items-center gap-3 flex-1 mr-2">
           <Pressable
-            onPress={() => router.back()}
+            onPress={goBackToLedger}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            accessibilityRole="button"
+            accessibilityLabel="Back to Receivable & Payable"
             className="h-9 w-9 rounded-full bg-muted items-center justify-center active:bg-muted/80">
             <Icon as={ArrowLeft} size={18} className="text-foreground" />
           </Pressable>
@@ -226,12 +201,18 @@ export default function DebtUserProfileScreen() {
         <View className="flex-row items-center gap-1.5">
           <Pressable
             onPress={() => setShowEditContactModal(true)}
-            className="h-8 w-8 rounded-full bg-muted items-center justify-center active:bg-muted/80">
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel="Edit user"
+            className="h-9 w-9 rounded-full bg-muted items-center justify-center active:bg-muted/80">
             <Icon as={Edit2} size={14} className="text-foreground" />
           </Pressable>
           <Pressable
             onPress={handleDeleteUser}
-            className="h-8 w-8 rounded-full bg-destructive/10 items-center justify-center active:bg-destructive/20">
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel="Delete user"
+            className="h-9 w-9 rounded-full bg-destructive/10 items-center justify-center active:bg-destructive/20">
             <Icon as={Trash2} size={14} className="text-destructive" />
           </Pressable>
         </View>
@@ -239,10 +220,8 @@ export default function DebtUserProfileScreen() {
 
       <ScrollView
         showsVerticalScrollIndicator={false}
-        contentContainerClassName="p-5 pb-24 gap-4"
-        refreshControl={
-          <RefreshControl refreshing={isRefreshing} onRefresh={handleRefresh} />
-        }>
+        contentContainerClassName="p-5 pb-28 gap-4 max-w-2xl mx-auto w-full"
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
         {/* User Profile Info Card */}
         <Card className="border-border shadow-xs overflow-hidden">
           <CardContent className="p-4">
@@ -255,10 +234,10 @@ export default function DebtUserProfileScreen() {
 
               <View className="flex-1">
                 <View className="flex-row items-center gap-2">
-                  <Text className="text-base font-bold text-foreground" numberOfLines={1}>
+                  <Text className="text-base font-bold text-foreground shrink" numberOfLines={1}>
                     {displayName}
                   </Text>
-                  <Badge variant={owesYou ? 'default' : youOwe ? 'destructive' : 'outline'} className="px-2 py-0.2">
+                  <Badge variant={owesYou ? 'default' : youOwe ? 'destructive' : 'outline'} className="px-2 py-0.5">
                     <Text className="text-[10px] font-bold">
                       {owesYou ? 'Borrower' : youOwe ? 'Lender' : 'Settled'}
                     </Text>
@@ -313,9 +292,9 @@ export default function DebtUserProfileScreen() {
         <Card className="border-border shadow-xs overflow-hidden">
           <CardHeader className="pb-2">
             <View className="flex-row items-center justify-between">
-              <View className="flex-row items-center gap-1.5">
+              <View className="flex-row items-center gap-1.5 flex-1">
                 <Icon as={Scale} size={16} className="text-primary" />
-                <Text variant="muted" className="text-xs font-bold uppercase tracking-wider">
+                <Text variant="muted" className="text-xs font-bold uppercase tracking-wider flex-1" numberOfLines={1}>
                   Ledger Position with {displayName}
                 </Text>
               </View>
@@ -327,7 +306,7 @@ export default function DebtUserProfileScreen() {
                 Net Balance
               </Text>
               <Text
-                className={`text-2xl font-black mt-0.5 ${
+                className={`text-xl font-black mt-0.5 ${
                   owesYou
                     ? 'text-amber-600 dark:text-amber-400'
                     : youOwe
@@ -400,6 +379,7 @@ export default function DebtUserProfileScreen() {
 
               <Button
                 variant="outline"
+                disabled={isSettled}
                 onPress={() =>
                   handleOpenRecordModal(
                     owesYou ? 'receivable_payment' : 'payable_payment'
@@ -546,7 +526,7 @@ export default function DebtUserProfileScreen() {
                               {tx.date}
                             </Text>
                             <Text className="text-[11px] text-muted-foreground">•</Text>
-                            <Text className="text-[11px] font-semibold text-foreground">
+                            <Text className="text-[11px] font-semibold text-foreground shrink" numberOfLines={1}>
                               {accountName}
                             </Text>
                           </View>
@@ -561,9 +541,9 @@ export default function DebtUserProfileScreen() {
                               : 'text-rose-600 dark:text-rose-400'
                           }`}>
                           {isInflow ? '+' : '-'}
-                          {formatBDT(tx.amount)}
+                          {formatBDT(Math.abs(Number(tx.amount)))}
                         </Text>
-                        <View className={`px-1.5 py-0.2 rounded border ${badgeBg} mt-0.5`}>
+                        <View className={`px-1.5 py-0.5 rounded border ${badgeBg} mt-0.5`}>
                           <Text className={`text-[9px] font-bold ${badgeColor}`}>
                             {badgeText}
                           </Text>

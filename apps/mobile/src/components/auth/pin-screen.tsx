@@ -38,39 +38,54 @@ export function PinScreen({
   const [pin, setPin] = React.useState('');
   const [error, setError] = React.useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
+  // Track the PIN in a ref as well: several taps can land before React
+  // re-renders, and reading `pin` from the closure dropped digits.
+  const pinRef = React.useRef('');
+
+  const submittingRef = React.useRef(false);
 
   const handleComplete = React.useCallback(async (completedPin: string) => {
-    if (completedPin.length !== 5 || isSubmitting) return;
+    // A ref, not state: auto-submit and the Done button can fire in the same
+    // frame, and the state value in this closure would still be false.
+    if (completedPin.length !== 5 || submittingRef.current) return;
+    submittingRef.current = true;
     setIsSubmitting(true);
     try {
       await onSuccess(completedPin);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Invalid PIN');
+      pinRef.current = '';
       setPin('');
     } finally {
+      submittingRef.current = false;
       setIsSubmitting(false);
     }
-  }, [onSuccess, isSubmitting]);
+  }, [onSuccess]);
+
+  const updatePin = (next: string) => {
+    pinRef.current = next;
+    setPin(next);
+  };
 
   const handleKeyPress = (num: string) => {
     if (isSubmitting || isVerifying) return;
-    if (pin.length < 5) {
-      const nextPin = pin + num;
-      setPin(nextPin);
-      setError(null);
-      if (nextPin.length === 5 && autoSubmit) {
-        // Short delay so the 5th dot renders visibly before submission
-        setTimeout(() => {
-          handleComplete(nextPin);
-        }, 100);
-      }
+    const current = pinRef.current;
+    if (current.length >= 5) return;
+    const nextPin = current + num;
+    updatePin(nextPin);
+    setError(null);
+    if (nextPin.length === 5 && autoSubmit) {
+      // Short delay so the 5th dot renders visibly before submission
+      setTimeout(() => {
+        void handleComplete(nextPin);
+      }, 100);
     }
   };
 
   const handleDelete = () => {
     if (isSubmitting || isVerifying) return;
-    if (pin.length > 0) {
-      setPin(pin.slice(0, -1));
+    if (pinRef.current.length > 0) {
+      updatePin(pinRef.current.slice(0, -1));
       setError(null);
     }
   };

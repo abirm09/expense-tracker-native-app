@@ -25,6 +25,8 @@ import {
   useGetAccountsQuery,
 } from '@/store/api/accounts-api';
 import { Account } from '@/types/database.types';
+import { getErrorMessage } from '@/lib/errors';
+import { parseAmount } from '@/lib/amount';
 
 interface AccountAdjustModalProps {
   visible: boolean;
@@ -63,12 +65,12 @@ function AccountAdjustModalInner({
       return;
     }
 
-    const cleanAmount = amount.replace(/,/g, '').trim();
-    const numAmount = parseFloat(cleanAmount);
-    if (isNaN(numAmount) || numAmount <= 0) {
-      setError('Please enter a valid numeric amount greater than 0');
+    const parsed = parseAmount(amount);
+    if (!parsed.ok) {
+      setError(parsed.error);
       return;
     }
+    const numAmount = parsed.value;
 
     try {
       await adjust({
@@ -82,7 +84,7 @@ function AccountAdjustModalInner({
 
       onClose();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Adjustment failed';
+      const msg = getErrorMessage(err, 'Adjustment failed');
       setError(msg);
     }
   };

@@ -8,12 +8,24 @@ import {
   isAuthCallbackUrl,
   parseAuthCallbackUrl,
 } from '@/lib/auth-redirect';
+import {
+  CAN_CACHE_PIN_LOCALLY,
+  formatLockDuration,
+  getPinLockRemainingMs,
+  MAX_ATTEMPTS,
+  pinsEqual,
+  recordPinFailure,
+  resetPinFailures,
+} from '@/lib/pin-lock';
+import { PROFILE_COLUMNS, toSafeProfile } from '@/lib/profile';
 import { SecureStorage } from '@/lib/secure-storage';
 import { supabase } from '@/lib/supabase';
 import { store } from '@/store';
 import { apiSlice } from '@/store/api/api-slice';
 import { clearAuthSession, setAuthSession } from '@/store/slices/auth-slice';
-import { Database, Profile } from '@/types/database.types';
+import { resetAiAssistant } from '@/store/slices/ai-assistant-slice';
+import { closeSidebar, resetFilters } from '@/store/slices/ui-slice';
+import { Profile } from '@/types/database.types';
 
 // Every account gets its own PIN so switching users on the same device cannot
 // unlock another person's vault. The old single-user keys are removed on switch.
@@ -51,12 +63,24 @@ interface AuthContextType {
   cancelPasswordRecovery: () => Promise<void>;
   signOut: () => Promise<void>;
   setAppPin: (pin: string) => Promise<{ success: boolean; error?: string }>;
-  verifyAppPin: (pin: string) => Promise<boolean>;
-  unlockApp: (pin: string) => Promise<boolean>;
+  verifyAppPin: (pin: string) => Promise<PinCheckResult>;
+  unlockApp: (pin: string) => Promise<PinCheckResult>;
   lockApp: () => void;
   disableAppPin: (currentPin: string) => Promise<{ success: boolean; error?: string }>;
   refreshProfile: () => Promise<void>;
 }
+
+export interface PinCheckResult {
+  success: boolean;
+  error?: string;
+}
+
+/** Run auth-event work outside supabase-js's internal lock (see below). */
+const defer = (task: () => Promise<void>) => {
+  setTimeout(() => {
+    void task();
+  }, 0);
+};
 
 const AuthContext = React.createContext<AuthContextType | undefined>(undefined);
 
@@ -72,13 +96,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [isPasswordRecovery, setIsPasswordRecovery] = React.useState(false);
   const lastUserIdRef = React.useRef<string | null>(null);
   const handledAuthUrlRef = React.useRef<string | null>(null);
+  // User whose profile/PIN state is currently loaded. Supabase re-emits
+  // SIGNED_IN for the same user (e.g. when a web tab regains focus); that must
+  // not reload the profile and re-lock an app the user just unlocked.
+  const loadedUserIdRef = React.useRef<string | null>(null);
+  const profileLoadRef = React.useRef<{ userId: string; promise: Promise<void> } | null>(null);
 
   // Wipe every in-memory cache that could contain the previous account's data.
   // Per-user PIN keys are intentionally kept so each user can unlock their own
   // vault after signing back in; only the legacy global PIN is destroyed.
   const clearPrivateCaches = React.useCallback(async () => {
+    loadedUserIdRef.current = null;
+    profileLoadRef.current = null;
     store.dispatch(apiSlice.util.resetApiState());
     store.dispatch(clearAuthSession());
+    store.dispatch(closeSidebar());
+    store.dispatch(resetFilters());
+    store.dispatch(resetAiAssistant());
     await SecureStorage.deleteItem(LEGACY_PIN_STORAGE_KEY);
     await SecureStorage.deleteItem(LEGACY_PIN_ENABLED_KEY);
   }, []);
@@ -132,15 +166,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           console.warn('Auth token verification failed:', error.message);
           return;
         }
-      } else if (parsed.accessToken && parsed.refreshToken) {
-        const { error } = await supabase.auth.setSession({
-          access_token: parsed.accessToken,
-          refresh_token: parsed.refreshToken,
-        });
-        if (error) {
-          console.warn('Auth session restore failed:', error.message);
-          return;
-        }
+      } else if (parsed.accessToken) {
+        // The client uses the PKCE flow, so a legitimate email never carries
+        // raw tokens. Accepting them would let any crafted
+        // `expensetracker://auth/callback#access_token=…` link silently sign the
+        // device into someone else's account (login CSRF).
+        console.warn('Ignoring auth redirect with raw tokens (PKCE flow expected).');
+        return;
       }
 
       // PKCE recovery links may not carry `type`, so also honour the flag we
@@ -183,164 +215,100 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [handleAuthCallback]);
 
-  // Load profile from Supabase and verify PIN security
-  const loadProfile = React.useCallback(async (userId: string, shouldLockIfPin = true) => {
-    try {
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', userId)
-        .maybeSingle();
-
-      if (error) {
-        console.warn('Profile table read error (permission denied or table ungranted):', error.message);
-        
-        // Attempt RPC fallback (SECURITY DEFINER bypasses table-level permissions)
-        try {
-          const { data: rpcData, error: rpcError } = await supabase.rpc('ensure_user_profile');
-          if (!rpcError && rpcData && typeof rpcData === 'object' && 'id' in rpcData) {
-            const profileData = rpcData as unknown as Profile;
-            setProfile(profileData);
-            const serverHasPin = profileData.has_pin && profileData.pin_enabled;
-            const localPin = await SecureStorage.getItem(getPinStorageKey(userId));
-            const pinActive = Boolean(serverHasPin || localPin);
-            setHasPin(pinActive);
-            if (pinActive) {
-              if (shouldLockIfPin) {
-                setIsLocked(true);
-              }
-            } else {
-              setIsLocked(false);
-            }
-            return;
-          }
-        } catch {
-          // ignore RPC error and continue to local fallback
-        }
-
-        // Resilient fallback: Construct profile from authenticated user session & SecureStore
-        const { data: userData } = await supabase.auth.getUser();
-        const userEmail = userData.user?.email ?? '';
-        const fallbackName =
-          (userData.user?.user_metadata?.full_name as string) ||
-          userEmail.split('@')[0] ||
-          'User';
-        const localPin = await SecureStorage.getItem(getPinStorageKey(userId));
-        const pinActive = Boolean(localPin);
-
-        setProfile({
-          id: userId,
-          email: userEmail,
-          full_name: fallbackName,
-          avatar_url: null,
-          currency: 'BDT',
-          has_pin: pinActive,
-          pin_hash: null,
-          pin_enabled: pinActive,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        });
-        setHasPin(pinActive);
-        if (pinActive) {
-          if (shouldLockIfPin) {
-            setIsLocked(true);
-          }
-        } else {
-          setIsLocked(false);
-        }
-        return;
+  // Decide whether this user has a PIN and whether the app starts locked.
+  const applyPinState = React.useCallback(
+    async (profileData: Profile, userId: string, shouldLockIfPin: boolean) => {
+      const serverHasPin = Boolean(profileData.has_pin && profileData.pin_enabled);
+      const localPin = CAN_CACHE_PIN_LOCALLY
+        ? await SecureStorage.getItem(getPinStorageKey(userId))
+        : null;
+      const pinActive = serverHasPin || Boolean(localPin);
+      setHasPin(pinActive);
+      if (!pinActive) {
+        setIsLocked(false);
+      } else if (shouldLockIfPin) {
+        setIsLocked(true);
       }
+    },
+    []
+  );
 
-      if (data) {
-        const profileData = data as unknown as Profile;
-        setProfile(profileData);
-        const serverHasPin = profileData.has_pin && profileData.pin_enabled;
-        const localPin = await SecureStorage.getItem(getPinStorageKey(userId));
-        const pinActive = Boolean(serverHasPin || localPin);
-        setHasPin(pinActive);
-        if (pinActive) {
-          if (shouldLockIfPin) {
-            setIsLocked(true);
-          }
-        } else {
-          setIsLocked(false);
-        }
-        return;
-      }
-
-      // No profile found: Auto-create profile for this user
-      console.log('No profile found in database for user, creating one now...');
-      
-      // Step A: Try RPC ensure_user_profile
+  // Load the profile from Supabase and apply PIN security.
+  const fetchProfile = React.useCallback(
+    async (userId: string, shouldLockIfPin: boolean) => {
       try {
-        const { data: rpcData, error: rpcError } = await supabase.rpc('ensure_user_profile');
-        if (!rpcError && rpcData && typeof rpcData === 'object' && 'id' in rpcData) {
-          const profileData = rpcData as unknown as Profile;
-          setProfile(profileData);
-          const serverHasPin = profileData.has_pin && profileData.pin_enabled;
-          const localPin = await SecureStorage.getItem(getPinStorageKey(userId));
-          const pinActive = Boolean(serverHasPin || localPin);
-          setHasPin(pinActive);
-          if (pinActive) {
-            if (shouldLockIfPin) {
-              setIsLocked(true);
-            }
-          } else {
-            setIsLocked(false);
-          }
-          return;
+        if (!CAN_CACHE_PIN_LOCALLY) {
+          // Older web builds stored the PIN in plain localStorage; remove it.
+          await SecureStorage.deleteItem(getPinStorageKey(userId));
+          await SecureStorage.deleteItem(getPinEnabledKey(userId));
         }
-      } catch (rpcEx) {
-        console.warn('RPC ensure_user_profile not available, falling back to direct insert', rpcEx);
-      }
 
-      // Step B: Direct insert fallback
-      const { data: userData } = await supabase.auth.getUser();
-      const userEmail = userData.user?.email ?? '';
-      const fallbackName =
-        (userData.user?.user_metadata?.full_name as string) ||
-        userEmail.split('@')[0] ||
-        'User';
+        const { data, error } = await supabase
+          .from('profiles')
+          .select(PROFILE_COLUMNS)
+          .eq('id', userId)
+          .maybeSingle();
 
-      const { data: inserted, error: insertError } = await supabase
-        .from('profiles')
-        .insert({
-          id: userId,
-          email: userEmail,
-          full_name: fallbackName,
-          has_pin: false,
-          pin_enabled: false,
-        } as Database['public']['Tables']['profiles']['Insert'])
-        .select('*')
-        .maybeSingle();
+        let profileData = !error ? toSafeProfile(data) : null;
 
-      if (!insertError && inserted) {
-        const profileData = inserted as unknown as Profile;
+        if (!profileData) {
+          if (error) {
+            console.warn('Profile read failed, trying ensure_user_profile:', error.message);
+          }
+          // Missing row (or unreadable table): the security-definer RPC creates
+          // it and seeds the user's default accounts and categories.
+          const { data: rpcData, error: rpcError } = await supabase.rpc('ensure_user_profile');
+          profileData = !rpcError ? toSafeProfile(rpcData) : null;
+          if (rpcError) {
+            console.warn('ensure_user_profile failed:', rpcError.message);
+          }
+        }
+
+        if (!profileData) {
+          // Last resort so the app stays usable: an in-memory profile built
+          // from the auth session. PIN state then comes from the local cache.
+          const { data: userData } = await supabase.auth.getUser();
+          const userEmail = userData.user?.email ?? '';
+          profileData = toSafeProfile({
+            id: userId,
+            email: userEmail,
+            full_name:
+              (userData.user?.user_metadata?.full_name as string) ||
+              userEmail.split('@')[0] ||
+              'User',
+            has_pin: false,
+            pin_enabled: false,
+          })!;
+        }
+
         setProfile(profileData);
-        setHasPin(false);
-        setIsLocked(false);
-      } else {
-        console.warn('Could not persist profile in database:', insertError?.message);
-        // Step C: In-memory fallback profile so the app works seamlessly
-        setProfile({
-          id: userId,
-          email: userEmail,
-          full_name: fallbackName,
-          avatar_url: null,
-          currency: 'BDT',
-          has_pin: false,
-          pin_hash: null,
-          pin_enabled: false,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        });
-        setHasPin(false);
-        setIsLocked(false);
+        await applyPinState(profileData, userId, shouldLockIfPin);
+        loadedUserIdRef.current = userId;
+      } catch (e) {
+        console.warn('Profile loading error:', e);
       }
-    } catch (e) {
-      console.warn('Profile loading error:', e);
-    }
-  }, []);
+    },
+    [applyPinState]
+  );
+
+  // De-duplicate concurrent loads for the same user (sign-in resolves while
+  // the SIGNED_IN event handler is already loading the same profile).
+  const loadProfile = React.useCallback(
+    (userId: string, shouldLockIfPin = true) => {
+      const inFlight = profileLoadRef.current;
+      if (inFlight && inFlight.userId === userId) {
+        return inFlight.promise;
+      }
+      const promise = fetchProfile(userId, shouldLockIfPin).finally(() => {
+        if (profileLoadRef.current?.promise === promise) {
+          profileLoadRef.current = null;
+        }
+      });
+      profileLoadRef.current = { userId, promise };
+      return promise;
+    },
+    [fetchProfile]
+  );
 
   // Initialize auth state
   React.useEffect(() => {
@@ -379,7 +347,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     initSession();
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, newSession) => {
+    // supabase-js runs this callback while holding its auth lock. Awaiting
+    // another Supabase call inside it (loadProfile does) can deadlock the
+    // client, leaving "Checking PIN Security" on screen forever, so all async
+    // work is deferred to the next tick.
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, newSession) => {
+      if (!isMounted) return;
+      defer(() => handleAuthEvent(event, newSession));
+    });
+
+    const handleAuthEvent = async (
+      event: Parameters<Parameters<typeof supabase.auth.onAuthStateChange>[0]>[0],
+      newSession: Session | null
+    ) => {
       if (!isMounted) return;
 
       if (event === 'SIGNED_OUT') {
@@ -425,6 +405,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (event === 'SIGNED_IN') {
         const nextUser = newSession?.user ?? null;
 
+        // Same user, already loaded: only refresh the session. Re-running the
+        // profile load here re-locked the app every time a web tab regained
+        // focus or a sign-in completed twice.
+        if (nextUser && loadedUserIdRef.current === nextUser.id) {
+          setSession(newSession);
+          setUser(nextUser);
+          setIsLoading(false);
+          return;
+        }
+
         // Account switch: clear previous user's cached profile, expenses,
         // accounts, categories, budgets and contacts before loading the new one.
         if (nextUser && lastUserIdRef.current && lastUserIdRef.current !== nextUser.id) {
@@ -450,7 +440,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setIsLoading(false);
         }
       }
-    });
+    };
 
     return () => {
       isMounted = false;
@@ -632,8 +622,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   // Save the new password after the recovery deep link has signed the user in.
   const completePasswordReset = async (newPassword: string) => {
-    if (newPassword.length < 6) {
-      return { error: new Error('Password must be at least 6 characters long.') };
+    if (newPassword.length < 8 || !/[A-Za-z]/.test(newPassword) || !/[0-9]/.test(newPassword)) {
+      return { error: new Error('Password must be at least 8 characters and include a letter and a number.') };
     }
 
     try {
@@ -678,7 +668,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   // 2. Second Password: 5-digit PIN Management
 
-  // Set or update 5-digit PIN
+  // Set or update the 5-digit PIN. The server is the source of truth; the
+  // keychain copy is only an offline cache and is written after the server
+  // accepted the PIN (it used to be written first and kept even on failure).
   const setAppPin = async (pin: string) => {
     if (!/^[0-9]{5}$/.test(pin)) {
       return { success: false, error: 'PIN must be exactly 5 digits.' };
@@ -688,18 +680,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return { success: false, error: 'You must be signed in to set a PIN.' };
     }
 
-    // Save locally under this user's own key so another account on the same
-    // device can never inherit or unlock this vault.
-    await SecureStorage.setItem(getPinStorageKey(user.id), pin);
-    await SecureStorage.setItem(getPinEnabledKey(user.id), 'true');
-
-    // Sync to Supabase profile via secure RPC
-    const { data, error } = await (supabase.rpc as any)('set_user_pin', { pin_input: pin });
+    const { data, error } = await supabase.rpc('set_user_pin', { pin_input: pin });
     if (error) {
+      if (!CAN_CACHE_PIN_LOCALLY) {
+        return { success: false, error: 'Could not reach the server to save your PIN. Try again.' };
+      }
+      // Native offline: keep the PIN on this device; it syncs when set again.
       console.warn('Backend PIN sync warning:', error.message);
-    } else if (data && typeof data === 'object' && 'success' in data && !(data as { success: boolean }).success) {
+    } else if (data && typeof data === 'object' && 'success' in data && !data.success) {
       return { success: false, error: (data as { error?: string }).error || 'Failed to set PIN.' };
     }
+
+    if (CAN_CACHE_PIN_LOCALLY) {
+      await SecureStorage.setItem(getPinStorageKey(user.id), pin);
+      await SecureStorage.setItem(getPinEnabledKey(user.id), 'true');
+    }
+    await resetPinFailures(user.id);
 
     setHasPin(true);
     setIsLocked(false);
@@ -707,41 +703,90 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return { success: true };
   };
 
-  // Verify PIN
-  const verifyAppPin = async (pin: string): Promise<boolean> => {
+  // Verify a PIN with brute-force protection. The server check is preferred
+  // (it has its own attempt limit and reflects PIN changes made on other
+  // devices); the keychain copy is used only when the server is unreachable.
+  const verifyAppPin = async (pin: string): Promise<PinCheckResult> => {
     if (!user) {
-      return false;
+      return { success: false, error: 'You are not signed in.' };
     }
 
-    // 1. Check this user's own local secure store entry
-    const localPin = await SecureStorage.getItem(getPinStorageKey(user.id));
-    if (localPin) {
-      return localPin === pin;
+    const remaining = await getPinLockRemainingMs(user.id);
+    if (remaining > 0) {
+      return {
+        success: false,
+        error: `Too many wrong attempts. Try again in ${formatLockDuration(remaining)}.`,
+      };
     }
 
-    // 2. If not found locally, verify via the Supabase backend
-    const { data, error } = await (supabase.rpc as any)('verify_user_pin', { pin_input: pin });
+    let matched: boolean | null = null;
+    let serverMessage: string | undefined;
+
+    const { data, error } = await supabase.rpc('verify_user_pin', { pin_input: pin });
     if (!error && data && typeof data === 'object' && 'success' in data) {
-      const isMatch = Boolean((data as { success: boolean }).success);
-      if (isMatch) {
-        // Cache verified PIN locally for this user only
+      const result = data as { success: boolean; error?: string; locked_until?: string };
+      if (result.success) {
+        matched = true;
+      } else if (result.locked_until) {
+        return {
+          success: false,
+          error: result.error || 'Too many wrong attempts. Please wait and try again.',
+        };
+      } else if (result.error && /no active pin/i.test(result.error)) {
+        matched = null; // PIN only exists on this device (set while offline).
+      } else {
+        matched = false;
+        serverMessage = result.error;
+      }
+    }
+
+    if (matched === null) {
+      const localPin = CAN_CACHE_PIN_LOCALLY
+        ? await SecureStorage.getItem(getPinStorageKey(user.id))
+        : null;
+      if (!localPin) {
+        return {
+          success: false,
+          error: 'Could not verify your PIN. Check your connection and try again.',
+        };
+      }
+      matched = pinsEqual(localPin, pin);
+    }
+
+    if (matched) {
+      await resetPinFailures(user.id);
+      if (CAN_CACHE_PIN_LOCALLY) {
         await SecureStorage.setItem(getPinStorageKey(user.id), pin);
         await SecureStorage.setItem(getPinEnabledKey(user.id), 'true');
       }
-      return isMatch;
+      return { success: true };
     }
 
-    return false;
+    const { failures, lockMs } = await recordPinFailure(user.id);
+    if (failures >= MAX_ATTEMPTS) {
+      await resetPinFailures(user.id);
+      await signOut();
+      return {
+        success: false,
+        error: 'Too many wrong attempts. Please sign in with your account password.',
+      };
+    }
+    if (lockMs > 0) {
+      return {
+        success: false,
+        error: `Incorrect PIN. Locked for ${formatLockDuration(lockMs)} (${MAX_ATTEMPTS - failures} attempts left before sign-out).`,
+      };
+    }
+    return { success: false, error: serverMessage || 'Incorrect PIN. Please try again.' };
   };
 
   // Unlock app with 5-digit PIN
-  const unlockApp = async (pin: string): Promise<boolean> => {
-    const isValid = await verifyAppPin(pin);
-    if (isValid) {
+  const unlockApp = async (pin: string): Promise<PinCheckResult> => {
+    const result = await verifyAppPin(pin);
+    if (result.success) {
       setIsLocked(false);
-      return true;
     }
-    return false;
+    return result;
   };
 
   // Lock app manually
@@ -751,21 +796,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  // Disable/Remove 5-digit PIN
+  // Disable/Remove 5-digit PIN. The server copy must be removed too, or the
+  // next sign-in would lock the app again with the "removed" PIN.
   const disableAppPin = async (currentPin: string) => {
-    const isValid = await verifyAppPin(currentPin);
-    if (!isValid) {
-      return { success: false, error: 'Current PIN is incorrect.' };
+    const check = await verifyAppPin(currentPin);
+    if (!check.success) {
+      return { success: false, error: check.error || 'Current PIN is incorrect.' };
     }
 
     if (user) {
+      const { data, error } = await supabase.rpc('disable_user_pin', { current_pin: currentPin });
+      const serverRejected =
+        !error && data && typeof data === 'object' && 'success' in data && !data.success;
+      const serverHasPin = Boolean(profile?.has_pin && profile?.pin_enabled);
+      if (serverRejected && serverHasPin) {
+        return {
+          success: false,
+          error: (data as { error?: string }).error || 'Could not remove the PIN.',
+        };
+      }
+      if (error && serverHasPin) {
+        return { success: false, error: 'Could not reach the server to remove your PIN.' };
+      }
+
       await SecureStorage.deleteItem(getPinStorageKey(user.id));
       await SecureStorage.deleteItem(getPinEnabledKey(user.id));
-      await (supabase.rpc as any)('disable_user_pin', { current_pin: currentPin });
+      await resetPinFailures(user.id);
     }
 
     setHasPin(false);
     setIsLocked(false);
+    setProfile((prev) => (prev ? { ...prev, has_pin: false, pin_enabled: false } : prev));
     return { success: true };
   };
 

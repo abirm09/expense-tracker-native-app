@@ -1,5 +1,8 @@
 import {
+  Bot,
   KeyRound,
+  Plug,
+  Sparkles,
   Lock,
   LogOut,
   Moon,
@@ -11,7 +14,7 @@ import {
 } from 'lucide-react-native';
 import { router } from 'expo-router';
 import * as React from 'react';
-import { Alert, Modal, ScrollView, View } from 'react-native';
+import { Modal, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { PinScreen } from '@/components/auth/pin-screen';
@@ -25,7 +28,9 @@ import { Icon } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
 import { useAuth } from '@/context/auth-context';
 import { useAppTheme } from '@/context/theme-context';
+import { confirmAction, showAlert } from '@/lib/dialogs';
 import { cn } from '@/lib/utils';
+import { useGetIsAppAdminQuery } from '@/store/api/ai-settings-api';
 
 export default function ProfileScreen() {
   const { user, profile, hasPin, lockApp, signOut, disableAppPin } = useAuth();
@@ -34,18 +39,18 @@ export default function ProfileScreen() {
   const [showSetupModal, setShowSetupModal] = React.useState(false);
   const [showDisableModal, setShowDisableModal] = React.useState(false);
   const [showCategoryModal, setShowCategoryModal] = React.useState(false);
+  const { data: isAdmin } = useGetIsAppAdminQuery(undefined, { skip: !user });
 
   const displayName = profile?.full_name || user?.email?.split('@')[0] || 'User';
 
   const handleSignOut = () => {
-    Alert.alert('Sign Out', 'Are you sure you want to log out of your account?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Sign Out',
-        style: 'destructive',
-        onPress: signOut,
-      },
-    ]);
+    confirmAction({
+      title: 'Sign Out',
+      message: 'Are you sure you want to log out of your account?',
+      confirmText: 'Sign Out',
+      destructive: true,
+      onConfirm: signOut,
+    });
   };
 
   const handleDisablePin = async (currentPin: string) => {
@@ -54,7 +59,7 @@ export default function ProfileScreen() {
       throw new Error(res.error || 'Failed to remove PIN.');
     }
     setShowDisableModal(false);
-    Alert.alert('PIN Removed', '5-Digit PIN protection has been disabled.');
+    showAlert('PIN Removed', '5-Digit PIN protection has been disabled.');
   };
 
   return (
@@ -87,7 +92,7 @@ export default function ProfileScreen() {
       </View>
 
       <ScrollView
-        contentContainerClassName="p-5 pt-2 pb-16 gap-5 max-w-xl mx-auto w-full"
+        contentContainerClassName="p-5 pt-2 pb-28 gap-5 max-w-xl mx-auto w-full"
         showsVerticalScrollIndicator={false}>
         {/* User Card */}
         <Card className="border-border">
@@ -227,7 +232,7 @@ export default function ProfileScreen() {
             <Button
               size="sm"
               variant="outline"
-              onPress={() => router.push('/(tabs)/accounts')}
+              onPress={() => router.navigate('/accounts')}
               className="flex-row items-center gap-1">
               <Text className="text-xs font-medium">Manage</Text>
             </Button>
@@ -258,6 +263,68 @@ export default function ProfileScreen() {
             </Button>
           </CardContent>
         </Card>
+
+        {/* AI Assistant */}
+        <Card className="border-border">
+          <CardContent className="py-4 gap-3">
+            <View className="flex-row items-center gap-3">
+              <View className="h-10 w-10 rounded-xl bg-emerald-500/10 items-center justify-center">
+                <Icon as={Sparkles} size={20} color="#059669" />
+              </View>
+              <View className="flex-1">
+                <Text className="font-semibold text-sm">AI Assistant</Text>
+                <Text variant="muted" className="text-xs">
+                  Add expenses by chatting, or connect AI apps with MCP
+                </Text>
+              </View>
+            </View>
+            <View className="flex-row gap-2">
+              <Button
+                size="sm"
+                onPress={() => router.push('/ai-chat')}
+                className="flex-1 flex-row items-center gap-1.5"
+                style={{ backgroundColor: '#059669' }}>
+                <Icon as={Sparkles} size={13} color="#ffffff" />
+                <Text className="text-xs font-semibold text-white">Open chat</Text>
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                onPress={() => router.push('/mcp-tools')}
+                className="flex-1 flex-row items-center gap-1.5">
+                <Icon as={Plug} size={13} className="text-foreground" />
+                <Text className="text-xs font-medium">AI tools & MCP</Text>
+              </Button>
+            </View>
+          </CardContent>
+        </Card>
+
+        {/* AI Settings (app owner only) */}
+        {isAdmin && (
+          <Card className="border-border">
+            <CardContent className="flex-row items-center justify-between py-4">
+              <View className="flex-row items-center gap-3 flex-1 pr-2">
+                <View className="h-10 w-10 rounded-xl bg-amber-500/10 items-center justify-center">
+                  <Icon as={Bot} size={20} className="text-amber-600 dark:text-amber-400" />
+                </View>
+                <View className="flex-1">
+                  <Text className="font-semibold text-sm">AI Settings</Text>
+                  <Text variant="muted" className="text-xs">
+                    AI providers, API keys, models and pricing (owner only)
+                  </Text>
+                </View>
+              </View>
+
+              <Button
+                size="sm"
+                variant="outline"
+                onPress={() => router.navigate('/ai-settings')}
+                className="flex-row items-center gap-1">
+                <Text className="text-xs font-medium">Manage</Text>
+              </Button>
+            </CardContent>
+          </Card>
+        )}
 
         {/* Theme Settings */}
         <Card className="border-border">

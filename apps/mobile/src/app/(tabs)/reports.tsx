@@ -19,10 +19,12 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Icon } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
 import { formatBDT } from '@/lib/format-currency';
+import { usePullToRefresh } from '@/lib/use-pull-to-refresh';
 import { useGetExpenseStatsQuery } from '@/store/api/expenses-api';
 
 export default function ReportsScreen() {
-  const { data: stats, isLoading, isFetching, refetch } = useGetExpenseStatsQuery();
+  const { data: stats, isLoading, refetch } = useGetExpenseStatsQuery();
+  const { refreshing, onRefresh } = usePullToRefresh(refetch);
   const [showCategoryModal, setShowCategoryModal] = React.useState(false);
 
   const totalIncome = stats?.totalIncome ?? 0;
@@ -55,9 +57,9 @@ export default function ReportsScreen() {
       </View>
 
       <ScrollView
-        contentContainerClassName="p-5 pt-3 pb-16 gap-5 max-w-xl mx-auto w-full"
+        contentContainerClassName="p-5 pt-3 pb-28 gap-5 max-w-xl mx-auto w-full"
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={isFetching} onRefresh={() => void refetch()} />}>
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
         {/* Manage Categories Action (Scrollable) */}
         <Button
           variant="outline"
@@ -107,7 +109,7 @@ export default function ReportsScreen() {
                     </Text>
                   </Badge>
                 </View>
-                <CardTitle className="text-3xl font-extrabold mt-1">
+                <CardTitle className="text-3xl font-extrabold mt-1" numberOfLines={1} adjustsFontSizeToFit>
                   {formatBDT(netSavings)}
                 </CardTitle>
               </CardHeader>
@@ -124,7 +126,7 @@ export default function ReportsScreen() {
                       className="h-full bg-rose-500 rounded-r-full"
                     />
                   </View>
-                  <View className="flex-row justify-between text-xs">
+                  <View className="flex-row flex-wrap justify-between gap-x-3 gap-y-1">
                     <View className="flex-row items-center gap-1.5">
                       <View className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
                       <Text className="text-xs text-foreground font-medium">
@@ -145,8 +147,8 @@ export default function ReportsScreen() {
                   <Icon as={Sparkles} size={18} className="text-primary" />
                   <Text className="text-xs text-foreground flex-1">
                     {netSavings >= 0
-                      ? `Great job! You retained ${savingsRate.toFixed(1)}% of your earnings this period.`
-                      : 'Expenses exceeded income this period. Review your category breakdown below to optimize.'}
+                      ? `Great job! You retained ${savingsRate.toFixed(1)}% of your earnings overall.`
+                      : 'Expenses exceed income overall. Review your category breakdown below to optimize.'}
                   </Text>
                 </View>
               </CardContent>
@@ -174,12 +176,12 @@ export default function ReportsScreen() {
                   categoryBreakdown.map((item, index) => (
                     <View key={`exp-cat-${item.categoryId || index}`} className="gap-1.5">
                       <View className="flex-row items-center justify-between">
-                        <View className="flex-row items-center gap-2">
+                        <View className="flex-row items-center gap-2 flex-1 mr-2">
                           <View
                             className="h-3 w-3 rounded-full"
                             style={{ backgroundColor: item.categoryColor || '#ef4444' }}
                           />
-                          <Text className="font-medium text-xs text-foreground">
+                          <Text className="font-medium text-xs text-foreground flex-1" numberOfLines={1}>
                             {item.categoryName}
                           </Text>
                         </View>
@@ -229,12 +231,12 @@ export default function ReportsScreen() {
                   incomeBreakdown.map((item, index) => (
                     <View key={`inc-cat-${item.categoryId || index}`} className="gap-1.5">
                       <View className="flex-row items-center justify-between">
-                        <View className="flex-row items-center gap-2">
+                        <View className="flex-row items-center gap-2 flex-1 mr-2">
                           <View
                             className="h-3 w-3 rounded-full"
                             style={{ backgroundColor: item.categoryColor || '#10b981' }}
                           />
-                          <Text className="font-medium text-xs text-foreground">
+                          <Text className="font-medium text-xs text-foreground flex-1" numberOfLines={1}>
                             {item.categoryName}
                           </Text>
                         </View>

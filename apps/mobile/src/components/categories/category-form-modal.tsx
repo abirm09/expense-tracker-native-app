@@ -25,6 +25,8 @@ import {
   useUpdateCategoryMutation,
 } from '@/store/api/categories-api';
 import { Category } from '@/types/database.types';
+import { parseAmount } from '@/lib/amount';
+import { getErrorMessage } from '@/lib/errors';
 
 export interface CategoryFormValues {
   name: string;
@@ -69,7 +71,14 @@ export function CategoryFormCard({
   } = useForm<CategoryFormValues>({
     defaultValues: {
       name: categoryToEdit?.name ?? '',
-      type: categoryToEdit?.type === 'income' ? 'income' : defaultType,
+      // When editing, keep the category's own type; `defaultType` only applies
+      // to new categories (it used to flip an expense category to income when
+      // edited from the income screen).
+      type: categoryToEdit
+        ? categoryToEdit.type === 'income'
+          ? 'income'
+          : 'expense'
+        : defaultType,
       monthlyLimit:
         categoryToEdit?.monthly_limit && Number(categoryToEdit.monthly_limit) > 0
           ? String(categoryToEdit.monthly_limit)
@@ -89,11 +98,12 @@ export function CategoryFormCard({
 
     let parsedLimit: number | null = null;
     if (data.type === 'expense' && data.monthlyLimit.trim()) {
-      const num = parseFloat(data.monthlyLimit.trim());
-      if (isNaN(num) || num < 0) {
+      const parsed = parseAmount(data.monthlyLimit, { allowZero: true });
+      if (!parsed.ok) {
+        setApiError(`Monthly limit: ${parsed.error}`);
         return;
       }
-      parsedLimit = num;
+      parsedLimit = parsed.value;
     }
 
     try {
@@ -120,17 +130,7 @@ export function CategoryFormCard({
       onSuccess?.(savedCategory);
       onClose();
     } catch (err: unknown) {
-      const msg =
-        typeof err === 'object' && err !== null
-          ? ('message' in err && typeof (err as any).message === 'string'
-              ? (err as any).message
-              : 'error' in err && typeof (err as any).error === 'string'
-              ? (err as any).error
-              : 'Failed to save category')
-          : err instanceof Error
-          ? err.message
-          : 'Failed to save category';
-      setApiError(msg);
+      setApiError(getErrorMessage(err, 'Failed to save category'));
     }
   });
 
@@ -288,11 +288,8 @@ export function CategoryFormCard({
                   validate: {
                     isNonNegativeNumber: (val) => {
                       if (!val || !val.trim()) return true;
-                      const num = parseFloat(val);
-                      if (isNaN(num) || num < 0) {
-                        return 'Please enter a valid amount (0 or greater)';
-                      }
-                      return true;
+                      const parsed = parseAmount(val, { allowZero: true });
+                      return parsed.ok ? true : parsed.error;
                     },
                   },
                 }}

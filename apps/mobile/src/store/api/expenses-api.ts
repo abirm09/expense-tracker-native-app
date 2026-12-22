@@ -290,7 +290,15 @@ export const expensesApi = apiSlice.injectEndpoints({
           return { error: { message } };
         }
       },
-      invalidatesTags: [{ type: 'Expense', id: 'LIST' }, 'Stats', 'Budget', 'Account', 'Cashbook'],
+      invalidatesTags: [
+        { type: 'Expense', id: 'LIST' },
+        'Stats',
+        'Budget',
+        'Account',
+        'Cashbook',
+        'Debt',
+        'Contact',
+      ],
     }),
 
     updateExpense: builder.mutation<Expense, UpdateExpenseInput>({
@@ -328,6 +336,10 @@ export const expensesApi = apiSlice.injectEndpoints({
         'Budget',
         'Account',
         'Cashbook',
+        // Debt entries are listed on the Expenses/Income screens too, so
+        // editing or deleting one there must refresh the ledger screens.
+        'Debt',
+        'Contact',
       ],
     }),
 
@@ -393,6 +405,10 @@ export const expensesApi = apiSlice.injectEndpoints({
         'Budget',
         'Account',
         'Cashbook',
+        // Debt entries are listed on the Expenses/Income screens too, so
+        // editing or deleting one there must refresh the ledger screens.
+        'Debt',
+        'Contact',
       ],
     }),
 
@@ -427,6 +443,7 @@ export const expensesApi = apiSlice.injectEndpoints({
                 entry_type,
                 category_id,
                 transfer_group_id,
+                debt_type,
                 title,
                 date,
                 categories (
@@ -463,6 +480,7 @@ export const expensesApi = apiSlice.injectEndpoints({
             entry_type?: 'debit' | 'credit' | 'transfer_out' | 'transfer_in' | 'adjustment';
             category_id: string | null;
             transfer_group_id?: string | null;
+            debt_type?: string | null;
             title?: string | null;
             date: string;
             categories: { id?: string; name?: string; color?: string; type?: string } | null;
@@ -495,7 +513,13 @@ export const expensesApi = apiSlice.injectEndpoints({
             // not real income or expenses, so they must not distort savings stats.
             const isAdjustment = item.entry_type === 'adjustment';
 
-            if (isTransfer || isAdjustment) {
+            // Lending, borrowing and repayments move cash but are not earnings
+            // or spending: lending ৳10,000 must not show as a ৳10,000 expense,
+            // and borrowing must not inflate income/savings. They are tracked
+            // on the Receivable & Payable screen instead.
+            const isDebtMovement = Boolean(item.debt_type);
+
+            if (isTransfer || isAdjustment || isDebtMovement) {
               continue;
             }
 

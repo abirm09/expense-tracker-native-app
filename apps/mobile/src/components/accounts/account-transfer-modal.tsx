@@ -24,6 +24,8 @@ import {
   useTransferBetweenAccountsMutation,
 } from '@/store/api/accounts-api';
 import { Account } from '@/types/database.types';
+import { getErrorMessage } from '@/lib/errors';
+import { parseAmount } from '@/lib/amount';
 
 interface AccountTransferModalProps {
   visible: boolean;
@@ -87,12 +89,12 @@ function AccountTransferModalInner({
       return;
     }
 
-    const cleanAmount = amount.replace(/,/g, '').trim();
-    const numAmount = parseFloat(cleanAmount);
-    if (isNaN(numAmount) || numAmount <= 0) {
-      setError('Please enter a valid transfer amount greater than 0');
+    const parsed = parseAmount(amount);
+    if (!parsed.ok) {
+      setError(parsed.error);
       return;
     }
+    const numAmount = parsed.value;
 
     try {
       await transfer({
@@ -107,7 +109,7 @@ function AccountTransferModalInner({
       setNotes('');
       onClose();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to complete transfer';
+      const msg = getErrorMessage(err, 'Failed to complete transfer');
       setError(msg);
     }
   };

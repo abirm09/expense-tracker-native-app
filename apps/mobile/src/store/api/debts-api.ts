@@ -2,6 +2,7 @@ import { supabase } from '@/lib/supabase';
 import { fetchAllPages } from '@/lib/fetch-all';
 import { getCurrentUserId } from '@/lib/current-user';
 import { getLocalDateString } from '@/lib/date-utils';
+import { getRpcFailure, isMissingRpcError } from '@/lib/errors';
 import { apiSlice } from './api-slice';
 import {
   Contact,
@@ -275,7 +276,9 @@ export const debtsApi = apiSlice.injectEndpoints({
           return { error: { status: 'CUSTOM_ERROR', error: message } };
         }
       },
-      providesTags: (_result, _error, id) => [{ type: 'Contact', id }],
+      // Any debt entry change alters this contact's balances, so also listen
+      // to 'Debt'; otherwise the user ledger header showed stale totals.
+      providesTags: (_result, _error, id) => [{ type: 'Contact', id }, 'Debt'],
     }),
 
     createContact: builder.mutation<Contact, CreateContactDto>({
@@ -561,11 +564,22 @@ export const debtsApi = apiSlice.injectEndpoints({
             }
           );
 
-          if (!rpcError && rpcData && rpcData.success) {
+          if (!rpcError) {
+            // `{ success: false }` means the server rejected the entry (e.g. the
+            // contact or account is not yours). It used to fall through to the
+            // direct insert below, bypassing those ownership checks.
+            const failure = getRpcFailure(rpcData, 'Failed to record debt transaction');
+            if (failure) {
+              return { error: { status: 'CUSTOM_ERROR', error: failure } };
+            }
             return { data: rpcData as { success: boolean; id: string } };
           }
 
-          // 2. Resilient Direct Fallback: Insert into expenses and sync account balance directly
+          if (!isMissingRpcError(rpcError)) {
+            return { error: { status: 'CUSTOM_ERROR', error: rpcError.message } };
+          }
+
+          // 2. Resilient Direct Fallback (database without the RPC only)
           const {
             data: { user },
           } = await supabase.auth.getUser();
@@ -578,12 +592,27 @@ export const debtsApi = apiSlice.injectEndpoints({
 
           // Fetch contact for descriptive title if not provided
           let defaultTitle = 'Debt Transaction';
-          const { data: contact } = await supabase
-            .from('contacts')
-            .select('name, phone')
-            .eq('id', contact_id)
-            .eq('user_id', user.id)
-            .single();
+          const [{ data: contact }, { data: ownAccount }] = await Promise.all([
+            supabase
+              .from('contacts')
+              .select('name, phone')
+              .eq('id', contact_id)
+              .eq('user_id', user.id)
+              .maybeSingle(),
+            supabase
+              .from('accounts')
+              .select('id')
+              .eq('id', account_id)
+              .eq('user_id', user.id)
+              .maybeSingle(),
+          ]);
+
+          if (!contact) {
+            return { error: { status: 'CUSTOM_ERROR', error: 'Contact not found or access denied' } };
+          }
+          if (!ownAccount) {
+            return { error: { status: 'CUSTOM_ERROR', error: 'Account not found or access denied' } };
+          }
 
           const contactIdentifier = contact?.name || contact?.phone || 'Contact';
 

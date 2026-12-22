@@ -9,7 +9,6 @@ import {
 import * as React from 'react';
 import {
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -27,6 +26,8 @@ import { Button } from '@/components/ui/button';
 import { Icon } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
 import { useAppTheme } from '@/context/theme-context';
+import { confirmAction, showAlert } from '@/lib/dialogs';
+import { getErrorMessage } from '@/lib/errors';
 import {
   useDeleteCategoryMutation,
   useGetCategoriesQuery,
@@ -68,34 +69,23 @@ function CategoryManagementModalContent({
 
   const handleDelete = (cat: Category) => {
     if (cat.is_default) {
-      Alert.alert('System Category', 'Default system categories cannot be deleted.');
+      showAlert('System Category', 'Default system categories cannot be deleted.');
       return;
     }
 
-    Alert.alert(
-      'Delete Category',
-      `Are you sure you want to delete "${cat.name}"? Transactions in this category will become uncategorized.`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await deleteCategory(cat.id).unwrap();
-            } catch (err: unknown) {
-              const msg =
-                typeof err === 'object' && err !== null && 'message' in err
-                  ? String((err as any).message)
-                  : err instanceof Error
-                  ? err.message
-                  : 'Could not delete category';
-              Alert.alert('Error', msg);
-            }
-          },
-        },
-      ]
-    );
+    confirmAction({
+      title: 'Delete Category',
+      message: `Are you sure you want to delete "${cat.name}"? Transactions in this category will become uncategorized.`,
+      confirmText: 'Delete',
+      destructive: true,
+      onConfirm: async () => {
+        try {
+          await deleteCategory(cat.id).unwrap();
+        } catch (err: unknown) {
+          showAlert('Error', getErrorMessage(err, 'Could not delete category'));
+        }
+      },
+    });
   };
 
   const handleEdit = (cat: Category) => {

@@ -1,6 +1,6 @@
 import { Plus, Search, Sliders, Tag, Trash2, X } from 'lucide-react-native';
 import * as React from 'react';
-import { ActivityIndicator, Alert, Pressable, RefreshControl, ScrollView, View } from 'react-native';
+import { ActivityIndicator, Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { CategoryManagementModal } from '@/components/categories/category-management-modal';
@@ -12,7 +12,10 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
 import { Text } from '@/components/ui/text';
+import { confirmAction, showAlert } from '@/lib/dialogs';
+import { getErrorMessage } from '@/lib/errors';
 import { formatBDT } from '@/lib/format-currency';
+import { usePullToRefresh } from '@/lib/use-pull-to-refresh';
 import { useGetCategoriesQuery } from '@/store/api/categories-api';
 import { useDeleteExpenseMutation, useGetExpensesQuery } from '@/store/api/expenses-api';
 
@@ -26,12 +29,12 @@ export default function ExpensesScreen() {
   const {
     data: allExpenses = [],
     isLoading,
-    isFetching,
     refetch,
   } = useGetExpensesQuery({ type: 'expense' });
 
   const { data: categories = [] } = useGetCategoriesQuery({ type: 'expense' });
   const [deleteExpense] = useDeleteExpenseMutation();
+  const { refreshing, onRefresh } = usePullToRefresh(refetch);
 
   // Filter expenses by search query and category
   const filteredExpenses = React.useMemo(() => {
@@ -62,25 +65,19 @@ export default function ExpensesScreen() {
   }, [filteredExpenses]);
 
   const handleDelete = (id: string, title: string) => {
-    Alert.alert(
-      'Delete Expense',
-      `Are you sure you want to delete "${title}"?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await deleteExpense(id).unwrap();
-            } catch (err: unknown) {
-              const msg = err instanceof Error ? err.message : 'Could not delete expense';
-              Alert.alert('Error', msg);
-            }
-          },
-        },
-      ]
-    );
+    confirmAction({
+      title: 'Delete Expense',
+      message: `Are you sure you want to delete "${title}"? The account balance will be recalculated.`,
+      confirmText: 'Delete',
+      destructive: true,
+      onConfirm: async () => {
+        try {
+          await deleteExpense(id).unwrap();
+        } catch (err: unknown) {
+          showAlert('Error', getErrorMessage(err, 'Could not delete expense'));
+        }
+      },
+    });
   };
 
   return (
@@ -100,11 +97,10 @@ export default function ExpensesScreen() {
 
       {/* Scrollable Content */}
       <ScrollView
-        contentContainerClassName="p-5 pt-3 pb-16 gap-4"
+        contentContainerClassName="p-5 pt-3 pb-28 gap-4 max-w-2xl mx-auto w-full"
         showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl refreshing={isFetching} onRefresh={() => void refetch()} />
-        }>
+        keyboardShouldPersistTaps="handled"
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
         {/* Action Row */}
         <View className="flex-row items-center gap-2.5">
           <Button
@@ -152,6 +148,8 @@ export default function ExpensesScreen() {
           {searchQuery.length > 0 && (
             <Pressable
               onPress={() => setSearchQuery('')}
+              hitSlop={8}
+              accessibilityLabel="Clear search"
               className="absolute right-3 z-10 h-6 w-6 rounded-full bg-muted items-center justify-center">
               <Icon as={X} size={12} className="text-foreground" />
             </Pressable>
@@ -199,14 +197,13 @@ export default function ExpensesScreen() {
               <Pressable
                 key={cat.id}
                 onPress={() => setSelectedCategory(isSelected ? null : cat.id)}
-                className="px-3.5 py-1.5 rounded-full border flex-row items-center gap-1"
-                style={{
-                  backgroundColor: isSelected ? cat.color : undefined,
-                  borderColor: isSelected ? cat.color : '#cbd5e1',
-                }}>
+                className={`px-3.5 py-1.5 rounded-full border flex-row items-center gap-1 ${
+                  isSelected ? '' : 'bg-muted/60 border-border/60'
+                }`}
+                style={isSelected ? { backgroundColor: cat.color, borderColor: cat.color } : undefined}>
                 <Text
                   className="text-xs font-medium"
-                  style={{ color: isSelected ? '#ffffff' : undefined }}>
+                  style={isSelected ? { color: '#ffffff' } : undefined}>
                   {cat.name}
                   {hasLimit ? ` (৳${Number(cat.monthly_limit).toFixed(0)})` : ''}
                 </Text>
@@ -232,7 +229,7 @@ export default function ExpensesScreen() {
             <Text variant="muted" className="text-xs text-center mt-1 max-w-xs">
               {searchQuery || selectedCategory
                 ? 'Try adjusting your search or category filter.'
-                : 'You have not recorded any expenses yet. Tap "Add" above to start!'}
+                : 'You have not recorded any expenses yet. Tap "Add Debit" above to start!'}
             </Text>
           </View>
         ) : (
@@ -258,7 +255,7 @@ export default function ExpensesScreen() {
                         <Badge variant="outline" className="px-1 py-0 border-rose-500/30 bg-rose-500/5">
                           <Text className="text-[9px] font-bold text-rose-500">DEBIT</Text>
                         </Badge>
-                        <Text variant="muted" className="text-xs">
+                        <Text variant="muted" className="text-xs flex-1" numberOfLines={1}>
                           {item.date} • {categoryName}
                           {item.accounts?.name ? ` • ${item.accounts.name}` : ''}
                           {item.contacts ? ` • User: ${item.contacts.name || item.contacts.phone}` : ''}
@@ -278,8 +275,11 @@ export default function ExpensesScreen() {
                     </Text>
                     <Pressable
                       onPress={() => handleDelete(item.id, item.title)}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Delete ${item.title}`}
                       className="p-1.5 rounded-lg active:bg-muted">
-                      <Icon as={Trash2} size={15} className="text-muted-foreground/60" />
+                      <Icon as={Trash2} size={15} className="text-muted-foreground" />
                     </Pressable>
                   </View>
                 </CardContent>

@@ -95,9 +95,9 @@ function NavigationRoot() {
             title="App Locked"
             subtitle="Enter your 5-digit PIN to open the app"
             onSuccess={async (pin) => {
-              const unlocked = await unlockApp(pin);
-              if (!unlocked) {
-                throw new Error('Incorrect PIN. Please try again.');
+              const result = await unlockApp(pin);
+              if (!result.success) {
+                throw new Error(result.error || 'Incorrect PIN. Please try again.');
               }
             }}
             onForgotPin={signOut}

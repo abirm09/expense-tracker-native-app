@@ -18,7 +18,6 @@ import { HamburgerButton } from '@/components/navigation/hamburger-button';
 import { ActivityIndicator, Pressable, RefreshControl, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { AccountTransferModal } from '@/components/accounts/account-transfer-modal';
 import { getAccountIcon } from '@/components/accounts/account-utils';
 import { PinSetupModal } from '@/components/auth/pin-setup-modal';
 import { CategoryBudgetUsageSection } from '@/components/categories/category-budget-usage-section';
@@ -38,22 +37,28 @@ import { Icon } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
 import { useAuth } from '@/context/auth-context';
 import { formatBDT } from '@/lib/format-currency';
+import { usePullToRefresh } from '@/lib/use-pull-to-refresh';
 import { useGetAccountsQuery } from '@/store/api/accounts-api';
 import { useGetDebtSummaryQuery } from '@/store/api/debts-api';
 import { useGetExpensesQuery, useGetExpenseStatsQuery } from '@/store/api/expenses-api';
+
+const DEBT_LABELS: Record<string, string> = {
+  receivable: 'Lent',
+  payable: 'Borrowed',
+  receivable_payment: 'Repayment received',
+  payable_payment: 'Repayment paid',
+};
 
 export default function OverviewScreen() {
   const { user, profile, hasPin, lockApp } = useAuth();
   const [showPinModal, setShowPinModal] = React.useState(false);
   const [modalType, setModalType] = React.useState<'expense' | 'income' | 'transfer' | null>(null);
   const [showCategoryModal, setShowCategoryModal] = React.useState(false);
-  const [showTransferModal, setShowTransferModal] = React.useState(false);
 
   // RTK Query hooks
   const {
     data: transactions = [],
     isLoading: isLoadingTransactions,
-    isFetching: isFetchingTransactions,
     refetch: refetchTransactions,
   } = useGetExpensesQuery({ limit: 6 });
 
@@ -84,21 +89,16 @@ export default function OverviewScreen() {
   // If accounts exist, use total liquid accounts balance so internal transfers never cut off net balance
   const netBalance = accounts.length > 0 ? totalAccountBalance : (stats?.netSavings ?? 0);
 
-  const handleRefresh = React.useCallback(async () => {
-    await Promise.all([refetchTransactions(), refetchStats(), refetchAccounts(), refetchDebts()]);
-  }, [refetchTransactions, refetchStats, refetchAccounts, refetchDebts]);
+  const { refreshing, onRefresh } = usePullToRefresh(() =>
+    Promise.all([refetchTransactions(), refetchStats(), refetchAccounts(), refetchDebts()])
+  );
 
   return (
     <SafeAreaView className="flex-1 bg-background" edges={['top', 'left', 'right']}>
       <ScrollView
-        contentContainerClassName="p-5 pb-12 gap-5 max-w-xl mx-auto w-full"
+        contentContainerClassName="p-5 pb-28 gap-5 max-w-xl mx-auto w-full"
         showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl
-            refreshing={isFetchingTransactions}
-            onRefresh={handleRefresh}
-          />
-        }>
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
         {/* User Module Header */}
         <View className="flex-row items-center justify-between">
           <View className="flex-row items-center gap-2.5 flex-1 mr-2">
@@ -181,30 +181,39 @@ export default function OverviewScreen() {
             <CardDescription className="text-primary-foreground/70 text-xs">
               Total Net Balance
             </CardDescription>
-            <CardTitle className="text-3xl text-primary-foreground font-bold">
+            <CardTitle
+              className="text-3xl text-primary-foreground font-bold"
+              numberOfLines={1}
+              adjustsFontSizeToFit>
               {formatBDT(netBalance)}
             </CardTitle>
           </CardHeader>
           <CardContent className="flex-row items-center justify-between pt-2">
-            <View className="flex-row items-center gap-2">
+            <View className="flex-row items-center gap-2 flex-1 pr-2">
               <View className="h-8 w-8 rounded-full bg-emerald-500/20 items-center justify-center">
                 <Icon as={ArrowDownLeft} size={16} className="text-emerald-500" />
               </View>
-              <View>
+              <View className="flex-1">
                 <Text className="text-xs text-primary-foreground/70">Total Income</Text>
-                <Text className="text-sm font-semibold text-primary-foreground">
+                <Text
+                  className="text-sm font-semibold text-primary-foreground"
+                  numberOfLines={1}
+                  adjustsFontSizeToFit>
                   {formatBDT(totalIncome, { showSign: true })}
                 </Text>
               </View>
             </View>
 
-            <View className="flex-row items-center gap-2">
+            <View className="flex-row items-center gap-2 flex-1">
               <View className="h-8 w-8 rounded-full bg-rose-500/20 items-center justify-center">
                 <Icon as={ArrowUpRight} size={16} className="text-rose-500" />
               </View>
-              <View>
+              <View className="flex-1">
                 <Text className="text-xs text-primary-foreground/70">Total Expenses</Text>
-                <Text className="text-sm font-semibold text-primary-foreground">
+                <Text
+                  className="text-sm font-semibold text-primary-foreground"
+                  numberOfLines={1}
+                  adjustsFontSizeToFit>
                   {totalSpent > 0 ? `-${formatBDT(totalSpent)}` : formatBDT(0)}
                 </Text>
               </View>
@@ -217,7 +226,7 @@ export default function OverviewScreen() {
 
         {/* Receivable & Payable Summary Card */}
         <Pressable
-          onPress={() => router.push('/(tabs)/debts' as any)}
+          onPress={() => router.navigate('/debts')}
           className="p-4 rounded-2xl bg-card border border-border shadow-2xs active:scale-[0.99] transition-all">
           <View className="flex-row items-center justify-between mb-2">
             <View className="flex-row items-center gap-2">
@@ -302,7 +311,9 @@ export default function OverviewScreen() {
               </Text>
             </View>
             <Pressable
-              onPress={() => router.push('/(tabs)/accounts')}
+              onPress={() => router.navigate('/accounts')}
+              hitSlop={10}
+              accessibilityRole="link"
               className="flex-row items-center gap-1">
               <Text className="text-xs font-semibold text-primary">Manage</Text>
             </Pressable>
@@ -310,7 +321,7 @@ export default function OverviewScreen() {
 
           {accounts.length === 0 ? (
             <Pressable
-              onPress={() => router.push('/(tabs)/accounts')}
+              onPress={() => router.navigate('/accounts')}
               className="p-4 rounded-2xl border border-dashed border-border bg-card items-center justify-center">
               <Text className="text-xs text-muted-foreground font-medium">
                 No accounts set up yet. Tap to add bank, cash, or mobile wallet.
@@ -324,7 +335,7 @@ export default function OverviewScreen() {
                   return (
                     <Pressable
                       key={acc.id}
-                      onPress={() => router.push('/(tabs)/accounts')}
+                      onPress={() => router.navigate('/accounts')}
                       className="p-3.5 rounded-2xl border border-border bg-card min-w-[150px] shadow-sm">
                       <View className="flex-row items-center justify-between mb-2">
                         <View
@@ -410,6 +421,10 @@ export default function OverviewScreen() {
                   categoryName = 'Transfer Out';
                   categoryColor = '#8b5cf6';
                 }
+              } else if (item.debt_type) {
+                categoryName = DEBT_LABELS[item.debt_type] ?? 'Ledger';
+                categoryColor = isCredit ? '#10b981' : '#f59e0b';
+                iconComp = Users;
               } else if (!categoryName) {
                 categoryName = isCredit ? 'Income' : 'General';
                 categoryColor = isCredit ? '#10b981' : '#64748b';
@@ -432,7 +447,7 @@ export default function OverviewScreen() {
                         <Text className="font-medium text-foreground" numberOfLines={1}>
                           {item.title}
                         </Text>
-                        <Text variant="muted" className="text-xs">
+                        <Text variant="muted" className="text-xs" numberOfLines={1}>
                           {item.date} • {categoryName}
                           {item.accounts?.name ? ` • ${item.accounts.name}` : ''}
                         </Text>
@@ -481,12 +496,6 @@ export default function OverviewScreen() {
         <CategoryManagementModal
           visible={showCategoryModal}
           onClose={() => setShowCategoryModal(false)}
-        />
-
-        {/* Inter-Account Transfer Modal */}
-        <AccountTransferModal
-          visible={showTransferModal}
-          onClose={() => setShowTransferModal(false)}
         />
       </ScrollView>
     </SafeAreaView>

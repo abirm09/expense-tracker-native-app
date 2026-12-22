@@ -54,14 +54,35 @@ function AnimatedStepContainer({
 }
 
 export function PinSetupModal({ visible, onClose, onSuccess }: PinSetupModalProps) {
-  const { setAppPin } = useAuth();
-  const [step, setStep] = React.useState<'create' | 'confirm'>('create');
+  const { setAppPin, verifyAppPin, hasPin } = useAuth();
+  // Changing an existing PIN requires the current one first.
+  const initialStep = hasPin ? 'verify' : 'create';
+  const [step, setStep] = React.useState<'verify' | 'create' | 'confirm'>(initialStep);
   const [firstPin, setFirstPin] = React.useState('');
 
+  // Reset only when the modal opens; saving a new PIN flips `hasPin` while
+  // the modal is still visible and must not jump back to the verify step.
+  const [wasVisible, setWasVisible] = React.useState(visible);
+  if (visible !== wasVisible) {
+    setWasVisible(visible);
+    if (visible) {
+      setStep(hasPin ? 'verify' : 'create');
+      setFirstPin('');
+    }
+  }
+
   const handleClose = () => {
-    setStep('create');
+    setStep(initialStep);
     setFirstPin('');
     onClose();
+  };
+
+  const handleVerifyCurrent = async (pin: string) => {
+    const result = await verifyAppPin(pin);
+    if (!result.success) {
+      throw new Error(result.error || 'Current PIN is incorrect.');
+    }
+    setStep('create');
   };
 
   const handleFirstPin = (pin: string) => {
@@ -79,7 +100,6 @@ export function PinSetupModal({ visible, onClose, onSuccess }: PinSetupModalProp
       throw new Error(res.error || 'Failed to save PIN.');
     }
 
-    setStep('create');
     setFirstPin('');
     onClose();
     onSuccess?.();
@@ -93,7 +113,19 @@ export function PinSetupModal({ visible, onClose, onSuccess }: PinSetupModalProp
       statusBarTranslucent
       onRequestClose={handleClose}>
       <View className="flex-1 bg-background">
-        {step === 'create' ? (
+        {step === 'verify' ? (
+          <AnimatedStepContainer key="verify-container" stepKey="verify">
+            <PinScreen
+              key="pin-verify-screen"
+              title="Enter Current PIN"
+              subtitle="Confirm your current 5-digit PIN before choosing a new one"
+              doneButtonText="Continue"
+              onSuccess={handleVerifyCurrent}
+              allowCancel
+              onCancel={handleClose}
+            />
+          </AnimatedStepContainer>
+        ) : step === 'create' ? (
           <AnimatedStepContainer key="create-container" stepKey="create">
             <PinScreen
               key="pin-create-screen"

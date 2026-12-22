@@ -3,12 +3,14 @@ import { setupListeners } from '@reduxjs/toolkit/query';
 import { TypedUseSelectorHook, useDispatch, useSelector } from 'react-redux';
 
 import { apiSlice } from './api/api-slice';
+import aiAssistantReducer from './slices/ai-assistant-slice';
 import authReducer from './slices/auth-slice';
 import uiReducer from './slices/ui-slice';
 
 export const store = configureStore({
   reducer: {
     [apiSlice.reducerPath]: apiSlice.reducer,
+    aiAssistant: aiAssistantReducer,
     auth: authReducer,
     ui: uiReducer,
   },

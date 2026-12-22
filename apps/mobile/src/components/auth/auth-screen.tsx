@@ -87,8 +87,8 @@ export function AuthScreen() {
     }
 
     if (isSignUp) {
-      if (password.length < 6) {
-        setErrorMessage('Password must be at least 6 characters long.');
+      if (password.length < 8 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
+        setErrorMessage('Password must be at least 8 characters and include a letter and a number.');
         return;
       }
       if (password !== confirmPassword) {

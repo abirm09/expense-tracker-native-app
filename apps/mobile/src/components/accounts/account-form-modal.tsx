@@ -24,6 +24,8 @@ import {
   useUpdateAccountMutation,
 } from '@/store/api/accounts-api';
 import { Account, AccountType } from '@/types/database.types';
+import { getErrorMessage } from '@/lib/errors';
+import { parseAmount } from '@/lib/amount';
 
 interface AccountFormModalProps {
   visible: boolean;
@@ -81,11 +83,13 @@ function AccountFormModalInner({
       return;
     }
 
-    const numBalance = parseFloat(openingBalance);
-    if (isNaN(numBalance)) {
-      setError('Please enter a valid numeric opening balance');
+    // Opening balance may be zero, or negative for an overdrawn/credit account.
+    const parsed = parseAmount(openingBalance || '0', { allowNegative: true, allowZero: true });
+    if (!parsed.ok) {
+      setError(`Opening balance: ${parsed.error}`);
       return;
     }
+    const numBalance = parsed.value;
 
     try {
       if (isEditing && accountToEdit) {
@@ -112,7 +116,7 @@ function AccountFormModalInner({
       }
       onClose();
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to save account';
+      const msg = getErrorMessage(err, 'Failed to save account');
       setError(msg);
     }
   };

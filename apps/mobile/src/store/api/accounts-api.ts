@@ -2,6 +2,7 @@ import { supabase } from '@/lib/supabase';
 import { fetchAllPages } from '@/lib/fetch-all';
 import { getCurrentUserId } from '@/lib/current-user';
 import { getLocalDateString } from '@/lib/date-utils';
+import { getRpcFailure, isMissingRpcError } from '@/lib/errors';
 import { apiSlice } from './api-slice';
 import { Account, AdjustmentRequest, Database, ExpenseWithCategory, TransferRequest } from '@/types/database.types';
 
@@ -238,7 +239,14 @@ export const accountsApi = apiSlice.injectEndpoints({
           return { error: { status: 'CUSTOM_ERROR', error: message } };
         }
       },
-      invalidatesTags: [{ type: 'Account', id: 'LIST' }, 'Expense', 'Stats', 'Cashbook'],
+      invalidatesTags: [
+        { type: 'Account', id: 'LIST' },
+        'Expense',
+        'Stats',
+        'Cashbook',
+        'Debt',
+        'Contact',
+      ],
     }),
 
     transferBetweenAccounts: builder.mutation<
@@ -275,8 +283,20 @@ export const accountsApi = apiSlice.injectEndpoints({
             transfer_date: tDate,
           });
 
-          if (!error && data) {
+          if (!error) {
+            // The RPC reports validation failures (foreign account, same
+            // account, bad amount) as `{ success: false }`, not as an error.
+            const failure = getRpcFailure(data, 'Transfer failed');
+            if (failure) {
+              return { error: { status: 'CUSTOM_ERROR', error: failure } };
+            }
             return { data: data as { success: boolean; transfer_group_id: string } };
+          }
+
+          // Only an older database without the RPC may use the client-side
+          // path; any other error (network, permission) is a real failure.
+          if (!isMissingRpcError(error)) {
+            return { error: { status: 'CUSTOM_ERROR', error: error.message } };
           }
 
           // Resilient Fallback: perform direct double-entry inserts if RPC is unavailable
@@ -309,8 +329,14 @@ export const accountsApi = apiSlice.injectEndpoints({
               .single(),
           ]);
 
-          const fromName = fromAccRes.data?.name || 'Account';
-          const toName = toAccRes.data?.name || 'Account';
+          if (!fromAccRes.data || !toAccRes.data) {
+            return {
+              error: { status: 'CUSTOM_ERROR', error: 'Account not found or access denied' },
+            };
+          }
+
+          const fromName = fromAccRes.data.name;
+          const toName = toAccRes.data.name;
           const groupId =
             typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
               ? crypto.randomUUID()
@@ -355,6 +381,12 @@ export const accountsApi = apiSlice.injectEndpoints({
           });
 
           if (inErr) {
+            // Never leave a one-legged transfer behind: remove the outflow.
+            await supabase
+              .from('expenses')
+              .delete()
+              .eq('transfer_group_id', groupId)
+              .eq('user_id', user.id);
             return { error: { status: 'CUSTOM_ERROR', error: inErr.message } };
           }
 
@@ -402,6 +434,11 @@ export const accountsApi = apiSlice.injectEndpoints({
 
           if (error) {
             return { error: { status: 'CUSTOM_ERROR', error: error.message } };
+          }
+
+          const failure = getRpcFailure(data, 'Adjustment failed');
+          if (failure) {
+            return { error: { status: 'CUSTOM_ERROR', error: failure } };
           }
 
           return { data: data as { success: boolean; id: string } };

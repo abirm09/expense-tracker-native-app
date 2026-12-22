@@ -33,8 +33,8 @@ export function ResetPasswordScreen() {
   const handleSubmit = async () => {
     setErrorMessage(null);
 
-    if (password.length < 6) {
-      setErrorMessage('Password must be at least 6 characters long.');
+    if (password.length < 8 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
+      setErrorMessage('Password must be at least 8 characters and include a letter and a number.');
       return;
     }
     if (password !== confirmPassword) {
@@ -85,7 +85,7 @@ export function ResetPasswordScreen() {
             <CardHeader>
               <CardTitle className="text-xl">New Password</CardTitle>
               <CardDescription>
-                Use at least 6 characters. You will stay signed in after saving.
+                Use at least 8 characters with a letter and a number. You will stay signed in after saving.
               </CardDescription>
             </CardHeader>
 

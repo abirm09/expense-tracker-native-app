@@ -4,6 +4,7 @@ import { useColorScheme } from 'nativewind';
 import * as React from 'react';
 import { Platform } from 'react-native';
 
+import { AiChatFab, TAB_BAR_HEIGHT } from '@/components/navigation/ai-chat-fab';
 import { AppSidebar } from '@/components/navigation/app-sidebar';
 import { Icon } from '@/components/ui/icon';
 import { NAV_THEME } from '@/lib/theme';
@@ -16,6 +17,11 @@ export default function TabLayout() {
   return (
     <>
       <Tabs
+        // Most screens are opened from the sidebar, not the tab bar. The
+        // default `firstRoute` behaviour sent every back press (header back
+        // button and Android hardware back) to Overview instead of the screen
+        // the user came from, e.g. User Ledger → Overview instead of → Debts.
+        backBehavior="history"
         screenOptions={{
           headerShown: false,
           tabBarActiveTintColor: colorScheme === 'dark' ? '#34d399' : '#059669',
@@ -24,7 +30,7 @@ export default function TabLayout() {
             backgroundColor: colors.card,
             borderTopColor: colors.border,
             borderTopWidth: 1,
-            height: Platform.OS === 'ios' ? 88 : 64,
+            height: TAB_BAR_HEIGHT,
             paddingBottom: Platform.OS === 'ios' ? 28 : 10,
             paddingTop: 8,
             zIndex: 0,
@@ -98,7 +104,15 @@ export default function TabLayout() {
             href: null,
           }}
         />
+        <Tabs.Screen
+          name="ai-settings"
+          options={{
+            title: 'AI Settings',
+            href: null,
+          }}
+        />
       </Tabs>
+      <AiChatFab />
       <AppSidebar />
     </>
   );

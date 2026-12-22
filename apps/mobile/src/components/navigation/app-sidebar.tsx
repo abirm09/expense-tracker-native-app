@@ -1,8 +1,11 @@
-import { router, usePathname } from 'expo-router';
+import { Href, router, usePathname } from 'expo-router';
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  Bot,
   ChevronRight,
+  Plug,
+  Sparkles,
   LayoutDashboard,
   Lock,
   LogOut,
@@ -18,13 +21,7 @@ import {
   X,
 } from 'lucide-react-native';
 import * as React from 'react';
-import {
-  Alert,
-  Modal,
-  Pressable,
-  ScrollView,
-  View,
-} from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { CategoryManagementModal } from '@/components/categories/category-management-modal';
@@ -32,14 +29,18 @@ import { Icon } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
 import { useAuth } from '@/context/auth-context';
 import { useAppTheme } from '@/context/theme-context';
+import { confirmAction } from '@/lib/dialogs';
 import { useAppDispatch, useAppSelector } from '@/store';
+import { useGetIsAppAdminQuery } from '@/store/api/ai-settings-api';
 import { closeSidebar } from '@/store/slices/ui-slice';
 
 interface NavItem {
   id: string;
   label: string;
   subtitle: string;
-  route: string;
+  route: Href;
+  /** Pathnames (as returned by usePathname) that mark this item active. */
+  activePaths: string[];
   icon: LucideIcon;
   badge?: string;
   badgeColor?: string;
@@ -50,21 +51,24 @@ const NAV_ITEMS: NavItem[] = [
     id: 'overview',
     label: 'Overview',
     subtitle: 'Dashboard & summary',
-    route: '/(tabs)',
+    route: '/',
+    activePaths: ['/'],
     icon: LayoutDashboard,
   },
   {
     id: 'accounts',
     label: 'Accounts & Ledger',
     subtitle: 'Cash, bank & transfers',
-    route: '/(tabs)/accounts',
+    route: '/accounts',
+    activePaths: ['/accounts'],
     icon: Wallet,
   },
   {
     id: 'debts',
     label: 'Receivable & Payable',
     subtitle: 'Lend, borrow & user ledger',
-    route: '/(tabs)/debts',
+    route: '/debts',
+    activePaths: ['/debts', '/debt-user'],
     icon: Users,
     badge: 'Ledger',
     badgeColor: '#8b5cf6',
@@ -73,7 +77,8 @@ const NAV_ITEMS: NavItem[] = [
     id: 'expenses',
     label: 'Expenses',
     subtitle: 'Debit spending records',
-    route: '/(tabs)/expenses',
+    route: '/expenses',
+    activePaths: ['/expenses'],
     icon: ArrowUpRight,
     badge: 'Debit',
     badgeColor: '#ef4444',
@@ -82,7 +87,8 @@ const NAV_ITEMS: NavItem[] = [
     id: 'income',
     label: 'Income',
     subtitle: 'Credit earnings streams',
-    route: '/(tabs)/income',
+    route: '/income',
+    activePaths: ['/income'],
     icon: ArrowDownLeft,
     badge: 'Credit',
     badgeColor: '#10b981',
@@ -91,17 +97,33 @@ const NAV_ITEMS: NavItem[] = [
     id: 'reports',
     label: 'Analytics & Reports',
     subtitle: 'Charts & budget usage',
-    route: '/(tabs)/reports',
+    route: '/reports',
+    activePaths: ['/reports'],
     icon: PieChart,
   },
   {
     id: 'profile',
     label: 'Profile & Security',
     subtitle: 'PIN & account settings',
-    route: '/(tabs)/profile',
+    route: '/profile',
+    activePaths: ['/profile'],
     icon: User,
   },
 ];
+
+const PROFILE_ITEM = NAV_ITEMS.find((item) => item.id === 'profile')!;
+
+/** Only shown to the app owner (public.app_admins). */
+const AI_SETTINGS_ITEM: NavItem = {
+  id: 'ai-settings',
+  label: 'AI Settings',
+  subtitle: 'Providers, keys & models',
+  route: '/ai-settings',
+  activePaths: ['/ai-settings'],
+  icon: Bot,
+  badge: 'Owner',
+  badgeColor: '#d97706',
+};
 
 export function AppSidebar() {
   const dispatch = useAppDispatch();
@@ -110,56 +132,71 @@ export function AppSidebar() {
   const { user, profile, hasPin, lockApp, signOut } = useAuth();
   const { isDark, toggleTheme } = useAppTheme();
   const [showCategoryModal, setShowCategoryModal] = React.useState(false);
+  const { data: isAdmin } = useGetIsAppAdminQuery(undefined, { skip: !user });
+  const navItems = isAdmin ? [...NAV_ITEMS, AI_SETTINGS_ITEM] : NAV_ITEMS;
 
   const displayName = profile?.full_name || user?.email?.split('@')[0] || 'User';
 
-  const handleNavigate = (route: string) => {
+  const currentPath = pathname.replace(/\/+$/, '') || '/';
+
+  // Work that must wait until the drawer is fully closed. iOS cannot present
+  // a second modal (category manager) while this one is still animating out,
+  // so the action used to silently do nothing.
+  const pendingActionRef = React.useRef<(() => void) | null>(null);
+
+  const runPendingAction = React.useCallback(() => {
+    const action = pendingActionRef.current;
+    pendingActionRef.current = null;
+    action?.();
+  }, []);
+
+  const closeThen = (action?: () => void) => {
+    pendingActionRef.current = action ?? null;
     dispatch(closeSidebar());
-    // Small timeout to allow modal animation to proceed cleanly
-    setTimeout(() => {
-      router.push(route as any);
-    }, 50);
+    if (action) {
+      // Android/web have no onDismiss, so the next tick is enough there. On
+      // iOS onDismiss runs it; the timer is only a safety net (it is a no-op
+      // once the action has run).
+      setTimeout(runPendingAction, Platform.OS === 'ios' ? 600 : 0);
+    }
+  };
+
+  const handleNavigate = (item: NavItem) => {
+    dispatch(closeSidebar());
+    if (currentPath !== item.route) {
+      // `navigate` switches to the existing tab screen instead of stacking a
+      // new entry, so repeated taps never pile up history.
+      router.navigate(item.route);
+    }
   };
 
   const handleLock = () => {
-    dispatch(closeSidebar());
-    setTimeout(() => {
-      lockApp();
-    }, 100);
+    closeThen(lockApp);
   };
 
   const handleSignOut = () => {
-    Alert.alert('Sign Out', 'Are you sure you want to sign out of your account?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Sign Out',
-        style: 'destructive',
-        onPress: async () => {
-          dispatch(closeSidebar());
-          await signOut();
-        },
+    confirmAction({
+      title: 'Sign Out',
+      message: 'Are you sure you want to sign out of your account?',
+      confirmText: 'Sign Out',
+      destructive: true,
+      onConfirm: async () => {
+        dispatch(closeSidebar());
+        await signOut();
       },
-    ]);
+    });
   };
 
   const handleOpenCategories = () => {
-    dispatch(closeSidebar());
-    setTimeout(() => {
-      setShowCategoryModal(true);
-    }, 100);
+    closeThen(() => setShowCategoryModal(true));
   };
 
-  const isCurrentActive = (route: string, id: string) => {
-    if (id === 'overview') {
-      return (
-        pathname === '/' ||
-        pathname === '/(tabs)' ||
-        pathname === '/(tabs)/index' ||
-        pathname === ''
-      );
-    }
-    return pathname.includes(id);
+  // Root-stack screens (outside the tabs): push them once the drawer is closed.
+  const handleOpenScreen = (route: '/ai-chat' | '/mcp-tools') => {
+    closeThen(() => router.push(route));
   };
+
+  const isCurrentActive = (item: NavItem) => item.activePaths.includes(currentPath);
 
   return (
     <>
@@ -168,6 +205,7 @@ export function AppSidebar() {
         transparent
         animationType="fade"
         statusBarTranslucent
+        onDismiss={Platform.OS === 'ios' ? runPendingAction : undefined}
         onRequestClose={() => {
           dispatch(closeSidebar());
         }}>
@@ -203,7 +241,7 @@ export function AppSidebar() {
 
               {/* User Profile Card Summary */}
               <Pressable
-                onPress={() => handleNavigate('/(tabs)/profile')}
+                onPress={() => handleNavigate(PROFILE_ITEM)}
                 className="mx-4 mt-3 mb-2 p-3 rounded-2xl bg-muted/40 border border-border/60 flex-row items-center gap-3">
                 <View className="h-10 w-10 rounded-full bg-primary/15 items-center justify-center border border-primary/25">
                   <Text className="font-bold text-sm text-primary">
@@ -229,14 +267,16 @@ export function AppSidebar() {
                   Menu Navigation
                 </Text>
 
-                {NAV_ITEMS.map((item) => {
-                  const active = isCurrentActive(item.route, item.id);
+                {navItems.map((item) => {
+                  const active = isCurrentActive(item);
                   const IconComp = item.icon;
 
                   return (
                     <Pressable
                       key={item.id}
-                      onPress={() => handleNavigate(item.route)}
+                      onPress={() => handleNavigate(item)}
+                      accessibilityRole="link"
+                      accessibilityState={{ selected: active }}
                       className={`flex-row items-center justify-between px-3 py-2.5 rounded-xl border ${
                         active
                           ? 'bg-primary/10 border-primary/30'
@@ -255,12 +295,13 @@ export function AppSidebar() {
                         </View>
                         <View className="flex-1">
                           <Text
+                            numberOfLines={1}
                             className={`text-xs ${
                               active ? 'font-bold text-primary' : 'font-semibold text-foreground'
                             }`}>
                             {item.label}
                           </Text>
-                          <Text className="text-[10px] text-muted-foreground">
+                          <Text className="text-[10px] text-muted-foreground" numberOfLines={1}>
                             {item.subtitle}
                           </Text>
                         </View>
@@ -282,6 +323,40 @@ export function AppSidebar() {
                     </Pressable>
                   );
                 })}
+
+                {/* AI Section */}
+                <View className="mt-3 pt-3 border-t border-border/60">
+                  <Text className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground px-3 py-1.5">
+                    AI Assistant
+                  </Text>
+                  {[
+                    { route: '/ai-chat' as const, label: 'Chat with AI', subtitle: 'Add expenses by typing', icon: Sparkles, color: '#059669' },
+                    { route: '/mcp-tools' as const, label: 'AI Tools & MCP', subtitle: 'Connect Claude, ChatGPT & more', icon: Plug, color: '#0ea5e9' },
+                  ].map((entry) => (
+                    <Pressable
+                      key={entry.route}
+                      onPress={() => handleOpenScreen(entry.route)}
+                      accessibilityRole="link"
+                      className="flex-row items-center justify-between px-3 py-2.5 rounded-xl border border-transparent active:bg-muted/60">
+                      <View className="flex-row items-center gap-3 flex-1 mr-2">
+                        <View
+                          className="h-8 w-8 rounded-lg items-center justify-center"
+                          style={{ backgroundColor: `${entry.color}1f` }}>
+                          <Icon as={entry.icon} size={16} color={entry.color} />
+                        </View>
+                        <View className="flex-1">
+                          <Text className="text-xs font-semibold text-foreground" numberOfLines={1}>
+                            {entry.label}
+                          </Text>
+                          <Text className="text-[10px] text-muted-foreground" numberOfLines={1}>
+                            {entry.subtitle}
+                          </Text>
+                        </View>
+                      </View>
+                      <Icon as={ChevronRight} size={14} className="text-muted-foreground" />
+                    </Pressable>
+                  ))}
+                </View>
 
                 {/* Secondary Actions Section */}
                 <View className="mt-3 pt-3 border-t border-border/60">

@@ -1,123 +1,86 @@
+import { getErrorMessage } from '@/lib/errors';
+import { PROFILE_COLUMNS, toSafeProfile } from '@/lib/profile';
 import { supabase } from '@/lib/supabase';
 import { apiSlice } from '@/store/api/api-slice';
-import { Database, Profile } from '@/types/database.types';
+import { Profile } from '@/types/database.types';
+
+/** Fields a user may change on their own profile. PIN state goes through RPCs only. */
+export type ProfileUpdateInput = Partial<Pick<Profile, 'full_name' | 'avatar_url' | 'currency'>>;
 
 export const profileApi = apiSlice.injectEndpoints({
   endpoints: (builder) => ({
     getProfile: builder.query<Profile, void>({
       queryFn: async () => {
         try {
-          const { data: { user } } = await supabase.auth.getUser();
+          const {
+            data: { user },
+          } = await supabase.auth.getUser();
           if (!user) {
             return { error: { message: 'Not authenticated' } };
           }
 
-          // First try to fetch existing profile
           const { data, error } = await supabase
             .from('profiles')
-            .select('*')
+            .select(PROFILE_COLUMNS)
             .eq('id', user.id)
             .maybeSingle();
 
-          if (error) {
-            // Try RPC fallback with security definer
-            try {
-              const { data: rpcData, error: rpcError } = await supabase.rpc('ensure_user_profile');
-              if (!rpcError && rpcData && typeof rpcData === 'object' && 'id' in rpcData) {
-                return { data: rpcData as unknown as Profile };
-              }
-            } catch {
-              // fallback below
-            }
-
-            // Fallback in-memory profile
-            const fallbackName =
-              (user.user_metadata?.full_name as string) ||
-              user.email?.split('@')[0] ||
-              'User';
-
-            return {
-              data: {
-                id: user.id,
-                email: user.email ?? null,
-                full_name: fallbackName,
-                avatar_url: null,
-                currency: 'BDT',
-                has_pin: false,
-                pin_hash: null,
-                pin_enabled: false,
-                created_at: new Date().toISOString(),
-                updated_at: new Date().toISOString(),
-              },
-            };
+          const existing = !error ? toSafeProfile(data) : null;
+          if (existing) {
+            return { data: existing };
           }
 
-          if (data) {
-            return { data: data as unknown as Profile };
-          }
-
-          // Profile missing: Auto-create via RPC or insert
+          // Missing or unreadable row: the security-definer RPC creates and
+          // returns it (and seeds the user's default accounts/categories).
           const { data: rpcData, error: rpcError } = await supabase.rpc('ensure_user_profile');
-          if (!rpcError && rpcData && typeof rpcData === 'object' && 'id' in rpcData) {
-            return { data: rpcData as unknown as Profile };
+          const ensured = !rpcError ? toSafeProfile(rpcData) : null;
+          if (ensured) {
+            return { data: ensured };
           }
 
-          // Direct fallback insert
-          const fallbackName =
-            (user.user_metadata?.full_name as string) ||
-            user.email?.split('@')[0] ||
-            'User';
-
-          const { data: created, error: insertError } = await supabase
-            .from('profiles')
-            .insert({
-              id: user.id,
-              email: user.email,
-              full_name: fallbackName,
-              has_pin: false,
-              pin_enabled: false,
-            } as Database['public']['Tables']['profiles']['Insert'])
-            .select('*')
-            .single();
-
-          if (insertError) {
-            return { error: { message: insertError.message } };
-          }
-
-          return { data: created as unknown as Profile };
+          return {
+            error: { message: error?.message ?? rpcError?.message ?? 'Profile not found' },
+          };
         } catch (err: unknown) {
-          const message = err instanceof Error ? err.message : 'Failed to fetch or create profile';
-          return { error: { message } };
+          return { error: { message: getErrorMessage(err, 'Failed to fetch or create profile') } };
         }
       },
       providesTags: ['Profile'],
     }),
 
-    updateProfile: builder.mutation<Profile, Partial<Profile>>({
+    updateProfile: builder.mutation<Profile, ProfileUpdateInput>({
       queryFn: async (updates) => {
         try {
-          const { data: { user } } = await supabase.auth.getUser();
+          const {
+            data: { user },
+          } = await supabase.auth.getUser();
           if (!user) {
             return { error: { message: 'Not authenticated' } };
           }
 
+          // Whitelist: spreading arbitrary input allowed clients to write
+          // `has_pin` / `pin_enabled` / `pin_hash` directly.
+          const payload: ProfileUpdateInput & { updated_at: string } = {
+            updated_at: new Date().toISOString(),
+          };
+          if (updates.full_name !== undefined) payload.full_name = updates.full_name?.trim() || null;
+          if (updates.avatar_url !== undefined) payload.avatar_url = updates.avatar_url;
+          if (updates.currency !== undefined) payload.currency = updates.currency;
+
           const { data, error } = await supabase
             .from('profiles')
-            .update({
-              ...updates,
-              updated_at: new Date().toISOString(),
-            } as Database['public']['Tables']['profiles']['Update'])
+            .update(payload)
             .eq('id', user.id)
-            .select('*')
+            .select(PROFILE_COLUMNS)
             .single();
 
           if (error) {
             return { error: { message: error.message } };
           }
-          return { data: data as unknown as Profile };
+          const profile = toSafeProfile(data);
+          return profile ? { data: profile } : { error: { message: 'Failed to update profile' } };
         } catch (err: unknown) {
-          const message = err instanceof Error ? err.message : 'Failed to update profile';
-          return { error: { message } };
+          return { error: { message: getErrorMessage(err, 'Failed to update profile') } };
         }
       },
       invalidatesTags: ['Profile'],

@@ -1,12 +1,13 @@
 import { router } from 'expo-router';
 import { ChevronRight, MessageSquare, Phone } from 'lucide-react-native';
 import * as React from 'react';
-import { Alert, Linking, Pressable, View } from 'react-native';
+import { GestureResponderEvent, Pressable, View } from 'react-native';
 
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { Icon } from '@/components/ui/icon';
 import { Text } from '@/components/ui/text';
+import { callPhone, openWhatsApp } from '@/lib/contact-links';
 import { formatBDT } from '@/lib/format-currency';
 import { ContactWithLedger } from '@/types/database.types';
 
@@ -21,46 +22,18 @@ export function ContactCard({ contact }: ContactCardProps) {
   const youOwe = netBalance < -0.01;
   const isSettled = !owesYou && !youOwe;
 
-  const handleOpenWhatsApp = async (e: any) => {
+  const handleOpenWhatsApp = (e: GestureResponderEvent) => {
     e.stopPropagation();
-    const phoneToUse = contact.whatsapp?.trim() || contact.phone;
-    let cleanNumber = phoneToUse.replace(/[^0-9]/g, '');
-
-    // If starts with 01 (local Bangladeshi mobile), prefix country code 88
-    if (cleanNumber.startsWith('01') && cleanNumber.length === 11) {
-      cleanNumber = '88' + cleanNumber;
-    }
-
-    const whatsappUrl = `whatsapp://send?phone=${cleanNumber}`;
-    const webUrl = `https://wa.me/${cleanNumber}`;
-
-    try {
-      const supported = await Linking.canOpenURL(whatsappUrl);
-      if (supported) {
-        await Linking.openURL(whatsappUrl);
-      } else {
-        await Linking.openURL(webUrl);
-      }
-    } catch {
-      Alert.alert('Error', 'Could not open WhatsApp');
-    }
+    void openWhatsApp(contact.phone, contact.whatsapp);
   };
 
-  const handlePhoneCall = async (e: any) => {
+  const handlePhoneCall = (e: GestureResponderEvent) => {
     e.stopPropagation();
-    const cleanNumber = contact.phone.replace(/[^0-9+]/g, '');
-    try {
-      await Linking.openURL(`tel:${cleanNumber}`);
-    } catch {
-      Alert.alert('Error', 'Could not initiate phone call');
-    }
+    void callPhone(contact.phone);
   };
 
   const handlePressCard = () => {
-    router.push({
-      pathname: '/(tabs)/debt-user',
-      params: { id: contact.id },
-    } as any);
+    router.navigate({ pathname: '/debt-user', params: { id: contact.id } });
   };
 
   return (
@@ -77,11 +50,11 @@ export function ContactCard({ contact }: ContactCardProps) {
 
             <View className="flex-1">
               <View className="flex-row items-center gap-2">
-                <Text className="text-sm font-bold text-foreground" numberOfLines={1}>
+                <Text className="text-sm font-bold text-foreground shrink" numberOfLines={1}>
                   {displayName}
                 </Text>
                 {contact.name && (
-                  <View className="px-1.5 py-0.2 rounded bg-muted">
+                  <View className="px-1.5 py-0.5 rounded bg-muted">
                     <Text className="text-[10px] text-muted-foreground font-medium">User</Text>
                   </View>
                 )}

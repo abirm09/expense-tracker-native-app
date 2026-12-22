@@ -32,6 +32,7 @@ import { Icon } from '@/components/ui/icon';
 import { Input } from '@/components/ui/input';
 import { Text } from '@/components/ui/text';
 import { formatBDT } from '@/lib/format-currency';
+import { useDebouncedValue, usePullToRefresh } from '@/lib/use-pull-to-refresh';
 import {
   useGetAccountsQuery,
   useGetCashbookEntriesQuery,
@@ -57,27 +58,33 @@ export default function AccountsScreen() {
   const {
     data: accounts = [],
     isLoading: isLoadingAccounts,
-    isFetching: isFetchingAccounts,
     refetch: refetchAccounts,
   } = useGetAccountsQuery();
+
+  // The ledger search runs on the server; wait until typing pauses instead of
+  // sending a request (and flashing the list) on every keystroke.
+  const debouncedSearch = useDebouncedValue(searchQuery.trim(), 350);
+
+  // A deleted account must not stay selected as an invisible filter.
+  const accountFilter =
+    selectedAccountFilter !== 'all' && !accounts.some((acc) => acc.id === selectedAccountFilter)
+      ? 'all'
+      : selectedAccountFilter;
 
   const {
     data: cashbookEntries = [],
     isLoading: isLoadingCashbook,
-    isFetching: isFetchingCashbook,
     refetch: refetchCashbook,
   } = useGetCashbookEntriesQuery({
-    account_id: selectedAccountFilter === 'all' ? null : selectedAccountFilter,
+    account_id: accountFilter === 'all' ? null : accountFilter,
     entry_type: selectedTypeFilter === 'all' ? null : selectedTypeFilter,
-    search: searchQuery.trim() || undefined,
+    search: debouncedSearch || undefined,
   });
 
-  const isRefreshing = isFetchingAccounts || isFetchingCashbook;
-
-  const handleRefresh = React.useCallback(() => {
-    refetchAccounts();
-    refetchCashbook();
-  }, [refetchAccounts, refetchCashbook]);
+  const { refreshing, onRefresh } = usePullToRefresh(() =>
+    Promise.all([refetchAccounts(), refetchCashbook()])
+  );
+  const canTransfer = accounts.length >= 2;
 
   // Total balance across all accounts
   const totalBalance = React.useMemo(() => {
@@ -124,11 +131,10 @@ export default function AccountsScreen() {
       </View>
 
       <ScrollView
-        contentContainerClassName="p-5 pt-3 pb-20 gap-5 max-w-2xl mx-auto w-full"
+        contentContainerClassName="p-5 pt-3 pb-28 gap-5 max-w-2xl mx-auto w-full"
         showsVerticalScrollIndicator={false}
-        refreshControl={
-          <RefreshControl refreshing={isRefreshing} onRefresh={handleRefresh} />
-        }>
+        keyboardShouldPersistTaps="handled"
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
         {/* Action Row (Scrollable) */}
         <View className="flex-row items-center gap-2.5">
           <Button
@@ -142,8 +148,8 @@ export default function AccountsScreen() {
           </Button>
           <Button
             variant="outline"
-            onPress={() => setShowTransferModal(true)}
-            disabled={accounts.length < 2}
+            onPress={() => handleOpenTransfer()}
+            disabled={!canTransfer}
             className="flex-row items-center justify-center gap-1.5 h-10 px-3.5 rounded-xl border-border bg-card">
             <Icon as={ArrowLeftRight} size={14} className="text-foreground" />
             <Text className="text-xs font-medium text-foreground">Transfer</Text>
@@ -169,7 +175,10 @@ export default function AccountsScreen() {
               </Badge>
             </View>
 
-            <Text className="text-3xl font-extrabold text-primary-foreground mt-3">
+            <Text
+              className="text-3xl font-extrabold text-primary-foreground mt-3"
+              numberOfLines={1}
+              adjustsFontSizeToFit>
               {formatBDT(totalBalance)}
             </Text>
 
@@ -177,7 +186,11 @@ export default function AccountsScreen() {
             <View className="flex-row gap-2.5 mt-4 pt-3 border-t border-primary-foreground/20">
               <Pressable
                 onPress={() => handleOpenTransfer()}
-                className="flex-1 flex-row items-center justify-center gap-1.5 py-2.5 rounded-xl bg-primary-foreground/15 active:bg-primary-foreground/25">
+                disabled={!canTransfer}
+                accessibilityState={{ disabled: !canTransfer }}
+                className={`flex-1 flex-row items-center justify-center gap-1.5 py-2.5 rounded-xl bg-primary-foreground/15 active:bg-primary-foreground/25 ${
+                  canTransfer ? '' : 'opacity-50'
+                }`}>
                 <Icon as={ArrowLeftRight} size={14} className="text-primary-foreground" />
                 <Text className="text-xs font-bold text-primary-foreground">Transfer</Text>
               </Pressable>
@@ -243,7 +256,7 @@ export default function AccountsScreen() {
         {/* Cashbook Ledger Section */}
         <View className="gap-3 pt-2">
           <View className="flex-row items-center justify-between">
-            <View>
+            <View className="flex-1 pr-2">
               <Text variant="h4" className="font-bold">
                 Cashbook & Transactions
               </Text>
@@ -272,6 +285,8 @@ export default function AccountsScreen() {
             {searchQuery ? (
               <Pressable
                 onPress={() => setSearchQuery('')}
+                hitSlop={8}
+                accessibilityLabel="Clear search"
                 className="absolute right-3 p-1">
                 <Icon as={X} size={14} className="text-muted-foreground" />
               </Pressable>
@@ -286,20 +301,20 @@ export default function AccountsScreen() {
                   key="account-filter-all"
                   onPress={() => setSelectedAccountFilter('all')}
                   className={`px-3 py-1.5 rounded-full border ${
-                    selectedAccountFilter === 'all'
+                    accountFilter === 'all'
                       ? 'bg-emerald-600 border-emerald-600'
                       : 'bg-muted/40 border-border/70'
                   }`}>
                   <Text
                     className={`text-xs font-semibold ${
-                      selectedAccountFilter === 'all' ? 'text-white' : 'text-foreground'
+                      accountFilter === 'all' ? 'text-white' : 'text-foreground'
                     }`}>
                     All Accounts
                   </Text>
                 </Pressable>
 
                 {accounts.map((acc) => {
-                  const isSelected = selectedAccountFilter === acc.id;
+                  const isSelected = accountFilter === acc.id;
                   const AccIcon = getAccountIcon(acc.type);
                   return (
                     <Pressable
@@ -365,7 +380,7 @@ export default function AccountsScreen() {
               <Icon as={Filter} size={24} className="text-muted-foreground mb-2" />
               <Text className="font-semibold text-sm">No Ledger Entries Found</Text>
               <Text variant="muted" className="text-xs text-center mt-1">
-                {searchQuery || selectedAccountFilter !== 'all' || selectedTypeFilter !== 'all'
+                {searchQuery || accountFilter !== 'all' || selectedTypeFilter !== 'all'
                   ? 'Try adjusting your search or filters.'
                   : 'Start making expenses, incomes, or transfers to build your ledger.'}
               </Text>
