@@ -1,0 +1,5 @@
+# Supabase CLI settings for the Edge Functions. `supabase functions deploy` reads this file.
+
+# MCP apps send the user's own access token, which the function checks itself.
+[functions.mcp]
+verify_jwt = false
